@@ -71,8 +71,13 @@ func (r *Reader) roundEnd() {
 		u := &r.MatchFeedback[i]
 		switch u.Type {
 		case Kill:
-			ti := r.Header.Players[r.PlayerIndexByUsername(u.Target)].TeamIndex
-			deaths[ti] = deaths[ti] + 1
+			// The kill target may be missing from the header player list (e.g. a
+			// player whose header username is empty): skip the death count instead
+			// of indexing Players[-1].
+			if vi := r.PlayerIndexByUsername(u.Target); vi >= 0 && vi < len(r.Header.Players) {
+				ti := r.Header.Players[vi].TeamIndex
+				deaths[ti] = deaths[ti] + 1
+			}
 			// fix killer username
 			if len(u.usernameFromScoreboard) > 0 {
 				log.Debug().
@@ -84,8 +89,10 @@ func (r *Reader) roundEnd() {
 			}
 			break
 		case Death:
-			ti := r.Header.Players[r.PlayerIndexByUsername(u.Username)].TeamIndex
-			deaths[ti] = deaths[ti] + 1
+			if vi := r.PlayerIndexByUsername(u.Username); vi >= 0 && vi < len(r.Header.Players) {
+				ti := r.Header.Players[vi].TeamIndex
+				deaths[ti] = deaths[ti] + 1
+			}
 			break
 		case DefuserPlantComplete:
 			planter = r.PlayerIndexByUsername(u.Username)
