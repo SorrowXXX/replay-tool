@@ -1,9 +1,9 @@
 package main
 
 import (
-	"bytes"
 	"encoding/binary"
 	"fmt"
+	"math/rand"
 )
 
 // level is how well a byte is understood. Levels only ever go up.
@@ -13,47 +13,72 @@ const (
 	levelUnknown  level = iota // nothing known
 	levelFramed                // structure / boundaries known, meaning not
 	levelProbable              // meaning guessed from value patterns
-	levelDecoded               // meaning confirmed and parsed
+	levelDecoded               // meaning confirmed against ground truth
 )
 
 var levelNames = [...]string{"unknown", "framed", "probable", "decoded"}
 
 func (l level) String() string { return levelNames[l] }
 
-// Region of the decompressed replay.
+// Region of the decompressed replay: the prelude, or one section (named by its
+// hash), or "unframed" when the file model does not apply.
 type Region struct {
 	Name  string `json:"name"`
 	Start int    `json:"start"`
 	End   int    `json:"end"`
 }
 
-// record is one entity-replication record: [ref8][size u32][archetype u32][body].
-type record struct {
-	off   int    // offset of the ref (record start)
-	size  int    // size field (bytes from archetype start to record end)
-	arch  byte   // 0x60..0x63
-	typ   uint16 // only for 0x60 (FC-UPDATE)
-	isMrk bool   // 14-byte frame marker
+// recordRef is one entity record [ref u64][size u32][archetype u32][body] of
+// section 0xE3C4A520 (or of its prelude block).
+type recordRef struct {
+	off, end int
+	key      string
+	parsed   bool // body read to its last byte by the record grammar
 }
 
 type tlvHit struct {
 	hash   uint32
-	length int
+	length int // value length; -1 for reference operations (0x1A/0x1B/0x1E)
 	value  []byte
 	region string
+}
+
+// grammarStat counts how many entries of a section (or prelude blocks) a
+// grammar reads exactly, to the last byte.
+type grammarStat struct {
+	Entries   int   `json:"entries"`
+	EntriesOK int   `json:"entriesOK"`
+	Bytes     int64 `json:"bytes"`
+	BytesOK   int64 `json:"bytesOK"`
+}
+
+type section struct {
+	hash     uint32
+	off, end int
+	entries  [][3]int // entry header offset, tick, payload length
+}
+
+type preludeBlock struct {
+	off, n int
+	owner  string // section hash the block was attributed to, "" if none
 }
 
 type scanner struct {
 	b       []byte
 	lv      []level
 	regions []Region
-	records []record
-	gaps    [][2]int // unparsed spans inside the record stream
-	tlvs    []tlvHit // TLVs with unknown hashes
+	records []recordRef
+	tlvs    []tlvHit
+	stats   map[string]*grammarStat // by section name (+ "prelude blocks")
+	classes map[uint64]int          // entity ref -> SPAWN size (entity class)
+	secs    []section
+	blocks  []preludeBlock
+	framed  bool
+	shuffle bool // control: shuffle entry payloads before reading them
 }
 
 func newScanner(b []byte) *scanner {
-	return &scanner{b: b, lv: make([]level, len(b))}
+	return &scanner{b: b, lv: make([]level, len(b)), stats: map[string]*grammarStat{}, classes: map[uint64]int{}}
 }
 
 func (s *scanner) mark(a, z int, l level) {
@@ -81,283 +106,339 @@ func (s *scanner) regionAt(off int) string {
 	return "?"
 }
 
-// isRecordAt reports whether a well-formed record starts at i.
-func (s *scanner) isRecordAt(i int) bool {
-	n := len(s.b)
-	if i < 0 || i+18 > n {
-		return false
+func secName(h uint32) string { return fmt.Sprintf("0x%08X", h) }
+
+func (s *scanner) stat(name string) *grammarStat {
+	st := s.stats[name]
+	if st == nil {
+		st = &grammarStat{}
+		s.stats[name] = st
 	}
-	a := s.b[i+12 : i+16]
-	if a[1] != 0x73 || a[2] != 0x85 || a[3] != 0xFE || a[0] < 0x60 || a[0] > 0x63 {
-		return false
-	}
-	size := int(s.u32(i + 8))
-	return size >= 4 && i+12+size <= n
+	return st
 }
 
-// walkRecords frames the entity-replication stream and splits the file into
-// prelude / records / tail regions.
-func (s *scanner) walkRecords() {
-	n := len(s.b)
-	archTail := []byte{0x73, 0x85, 0xFE}
-	start := -1
-	for j := bytes.Index(s.b, archTail); j >= 0; {
-		if s.isRecordAt(j - 13) {
-			start = j - 13
-			break
-		}
-		k := bytes.Index(s.b[j+1:], archTail)
-		if k < 0 {
-			break
-		}
-		j += 1 + k
+// ---- Parsing cursor --------------------------------------------------------
+
+type span struct {
+	a, z int
+	l    level
+}
+
+// out collects what a grammar produces; it is applied only when the grammar
+// reads its input exactly (commit), so a failed parse leaves no marks.
+type out struct {
+	spans   []span
+	tlvs    []tlvHit
+	records []recordRef
+}
+
+func (o *out) reset() { o.spans, o.tlvs, o.records = o.spans[:0], o.tlvs[:0], o.records[:0] }
+
+type cur struct {
+	b    []byte
+	p, e int
+	bad  bool
+	o    *out
+}
+
+func (c *cur) need(n int) bool {
+	if c.bad || n < 0 || c.p+n > c.e {
+		c.bad = true
+		return false
 	}
-	if start < 0 {
-		s.regions = []Region{{"tail", 0, n}}
+	return true
+}
+
+func (c *cur) u8() int {
+	if !c.need(1) {
+		return 0
+	}
+	v := c.b[c.p]
+	c.p++
+	return int(v)
+}
+
+func (c *cur) u16() int {
+	if !c.need(2) {
+		return 0
+	}
+	v := binary.LittleEndian.Uint16(c.b[c.p:])
+	c.p += 2
+	return int(v)
+}
+
+func (c *cur) u32() uint32 {
+	if !c.need(4) {
+		return 0
+	}
+	v := binary.LittleEndian.Uint32(c.b[c.p:])
+	c.p += 4
+	return v
+}
+
+func (c *cur) u64() uint64 {
+	if !c.need(8) {
+		return 0
+	}
+	v := binary.LittleEndian.Uint64(c.b[c.p:])
+	c.p += 8
+	return v
+}
+
+// take marks the next n bytes at level l and advances.
+func (c *cur) take(n int, l level) {
+	if !c.need(n) {
 		return
 	}
-	i, lastEnd := start, start
-	for i < n-18 {
-		if s.isRecordAt(i) {
-			size := int(s.u32(i + 8))
-			r := record{off: i, size: size, arch: s.b[i+12]}
-			if r.arch == 0x60 {
-				r.typ = binary.LittleEndian.Uint16(s.b[i+16:])
-			}
-			s.records = append(s.records, r)
-			i += 12 + size
-			lastEnd = i
-			continue
-		}
-		if s.isRecordAt(i + 14) { // 14-byte frame marker between records
-			s.records = append(s.records, record{off: i, size: 2, isMrk: true})
-			i += 14
-			lastEnd = i
-			continue
-		}
-		// Desync: look for the next record start.
-		next := -1
-		for j := i + 1; j < n; {
-			k := bytes.Index(s.b[j:], archTail)
-			if k < 0 {
-				break
-			}
-			if s.isRecordAt(j + k - 13) {
-				next = j + k - 13
-				break
-			}
-			j += k + 1
-		}
-		if next < 0 {
-			break
-		}
-		s.gaps = append(s.gaps, [2]int{i, next})
-		i = next
+	if l > levelFramed {
+		c.o.spans = append(c.o.spans, span{c.p, c.p + n, l})
 	}
-	s.regions = []Region{{"prelude", 0, start}, {"records", start, lastEnd}, {"tail", lastEnd, n}}
+	c.p += n
 }
 
-// markRecords applies the known field layout of each record.
-func (s *scanner) markRecords() {
-	for _, r := range s.records {
-		if r.isMrk {
-			s.mark(r.off, r.off+14, levelFramed)
-			continue
-		}
-		end := r.off + 12 + r.size
-		body := r.off + 16
-		s.mark(r.off, body, levelDecoded) // ref8 + size + archetype
-		s.mark(body, end, levelFramed)
-		switch r.arch {
-		case 0x60:
-			s.mark(body, body+2, levelDecoded) // type code
-			p := body + 2
-			if r.typ&0x80 != 0 && p+12 <= end {
-				s.mark(p, p+12, levelDecoded) // XYZ
-				if r.typ&0xFF00 == 0x0300 && p+32 <= end {
-					s.mark(p+16, p+32, levelDecoded) // quaternion (after 4-byte unknown scalar)
-				}
-			}
-			s.markBones(p, end)
-			s.markDroneTail(body, end)
-		case 0x61: // SPAWN
-			s.mark(body, body+8, levelDecoded) // echo of entity ref
-			if body+56 <= end {
-				s.mark(body+56, body+64, levelProbable) // hashA / hashB (gadget id)
-			}
-		}
+// markBack marks [a, c.p) at level l (fields already read).
+func (c *cur) markBack(a int, l level) {
+	if !c.bad && l > levelFramed {
+		c.o.spans = append(c.o.spans, span{a, c.p, l})
 	}
 }
 
-func (s *scanner) markBones(a, z int) {
-	for _, m := range [][]byte{boneHead, boneChest} {
-		for i := a; i < z; {
-			k := bytes.Index(s.b[i:z], m)
-			if k < 0 {
-				break
-			}
-			p := i + k
-			s.mark(p, p+len(m)+36, levelDecoded)
-			i = p + 1
-		}
-	}
+type savePoint struct{ p, ns, nt, nr int }
+
+func (c *cur) save() savePoint {
+	return savePoint{c.p, len(c.o.spans), len(c.o.tlvs), len(c.o.records)}
 }
 
-func (s *scanner) markDroneTail(a, z int) {
-	from := z - 200
-	if from < a {
-		from = a
-	}
-	for i := from; i+7 <= z; i++ {
-		if s.b[i] == 0x04 && s.b[i+1] == 0xFF && s.b[i+6] == 0xF0 {
-			s.mark(i, i+7, levelDecoded)
-			return
-		}
-	}
+func (c *cur) restore(sp savePoint) {
+	c.p, c.bad = sp.p, false
+	c.o.spans, c.o.tlvs, c.o.records = c.o.spans[:sp.ns], c.o.tlvs[:sp.nt], c.o.records[:sp.nr]
 }
 
-// parseTLV parses [0x22][hash][len][value] or [0x23][ref8][hash][len][value] at i.
-// Returns hash, header length, value length, ok.
-func (s *scanner) parseTLV(i int) (uint32, int, int, bool) {
+// try runs alternatives until one succeeds (and, if exact, ends at c.e).
+func (c *cur) try(exact bool, fns ...func()) bool {
+	sp := c.save()
+	for _, f := range fns {
+		f()
+		if !c.bad && (!exact || c.p == c.e) {
+			return true
+		}
+		c.restore(sp)
+	}
+	c.bad = true
+	return false
+}
+
+func (s *scanner) commit(o *out) {
+	for _, sp := range o.spans {
+		s.mark(sp.a, sp.z, sp.l)
+	}
+	s.tlvs = append(s.tlvs, o.tlvs...)
+	s.records = append(s.records, o.records...)
+}
+
+// ---- File model (H-300a) -----------------------------------------------------
+
+// frameFile finds the prelude block count x such that the prelude reads as x
+// blocks [len u32][u32 0][payload], then u32 0 and (N, x, 0), and the sections
+// read exactly to the end of the file.
+func (s *scanner) frameFile() bool {
 	n := len(s.b)
-	var hdr int
-	switch s.b[i] {
-	case 0x22:
-		hdr = 1
-	case 0x23:
-		if i+9 > n || s.b[i+4] != 0xF0 || s.u32(i+5) != 0 {
-			return 0, 0, 0, false
-		}
-		hdr = 9
-	default:
-		return 0, 0, 0, false
-	}
-	if i+hdr+5 > n {
-		return 0, 0, 0, false
-	}
-	h := s.u32(i + hdr)
-	l := int(s.b[i+hdr+4])
-	hdr += 5
-	if i+hdr+l > n {
-		return 0, 0, 0, false
-	}
-	if _, known := knownHashes[h]; !known && l != 1 && l != 2 && l != 4 && l != 8 {
-		return 0, 0, 0, false
-	}
-	return h, hdr, l, true
-}
-
-// markTLVs finds TLV chains anywhere in the file. An unknown-hash TLV is only
-// accepted when it is part of a chain of at least two TLVs, to limit false
-// positives in float data.
-func (s *scanner) markTLVs() {
-	n := len(s.b)
-	for i := 0; i < n-6; {
-		c := s.b[i]
-		if c != 0x22 && c != 0x23 {
-			i++
-			continue
-		}
-		type item struct {
-			off, hdr, l int
-			h           uint32
-		}
-		var chain []item
-		for j := i; j < n-6; {
-			h, hdr, l, ok := s.parseTLV(j)
-			if !ok {
+	for x := 1; x <= 40; x++ {
+		p := 0
+		var blocks []preludeBlock
+		ok := true
+		for i := 0; i < x; i++ {
+			if p+8 > n || s.u32(p+4) != 0 {
+				ok = false
 				break
 			}
-			chain = append(chain, item{j, hdr, l, h})
-			j += hdr + l
+			l := int(s.u32(p))
+			if p+8+l > n {
+				ok = false
+				break
+			}
+			blocks = append(blocks, preludeBlock{off: p + 8, n: l})
+			p += 8 + l
 		}
-		if len(chain) == 0 {
-			i++
+		if !ok || p+16 > n || s.u32(p) != 0 || int(s.u32(p+8)) != x || s.u32(p+12) != 0 {
 			continue
 		}
-		if len(chain) == 1 {
-			if _, known := knownHashes[chain[0].h]; !known {
-				i++
-				continue
-			}
+		secs, ok := s.walkSections(p + 16)
+		if !ok {
+			continue
 		}
-		for _, t := range chain {
-			end := t.off + t.hdr + t.l
-			if kh, ok := knownHashes[t.h]; ok {
-				s.mark(t.off, end, kh.Confidence)
-			} else {
-				s.mark(t.off, end, levelFramed)
-				s.tlvs = append(s.tlvs, tlvHit{t.h, t.l, s.b[t.off+t.hdr : end], s.regionAt(t.off)})
-			}
+		s.blocks, s.secs = blocks, secs
+		// Marks: block headers, trailer, section and entry headers are framed.
+		q := 0
+		for _, bl := range blocks {
+			s.mark(q, bl.off+bl.n, levelFramed)
+			q = bl.off + bl.n
 		}
-		last := chain[len(chain)-1]
-		i = last.off + last.hdr + last.l
+		s.mark(q, p+16, levelFramed)
+		s.regions = append(s.regions, Region{"prelude", 0, p + 16})
+		for _, sc := range secs {
+			s.mark(sc.off, sc.end, levelFramed)
+			for _, en := range sc.entries {
+				s.mark(en[0], en[0]+4, levelProbable) // tick (~240 per second, not calibrated)
+			}
+			s.regions = append(s.regions, Region{secName(sc.hash), sc.off, sc.end})
+		}
+		return true
 	}
+	return false
 }
 
-func (s *scanner) markPatterns() {
+func (s *scanner) walkSections(p int) ([]section, bool) {
 	n := len(s.b)
-	findAll := func(p []byte, f func(i int)) {
-		for i := 0; ; {
-			k := bytes.Index(s.b[i:], p)
-			if k < 0 {
-				return
+	var secs []section
+	for p < n {
+		if p+21 > n || s.b[p+12] != 0 || s.u32(p+17) != 0 {
+			return nil, false
+		}
+		cnt := int(s.u32(p + 13))
+		sc := section{hash: s.u32(p), off: p}
+		q := p + 21
+		for i := 0; i < cnt; i++ {
+			if q+12 > n {
+				return nil, false
 			}
-			f(i + k)
-			i += k + 1
+			l := int(s.u32(q + 4))
+			if q+12+l > n || l < 0 {
+				return nil, false
+			}
+			sc.entries = append(sc.entries, [3]int{q, int(s.u32(q)), l})
+			q += 12 + l
+		}
+		sc.end = q
+		secs = append(secs, sc)
+		p = q
+	}
+	return secs, len(secs) > 0
+}
+
+// ---- Driver ------------------------------------------------------------------
+
+type grammar func(c *cur, region string)
+
+func (s *scanner) grammarFor(h uint32) grammar {
+	switch h {
+	case secRecords:
+		return s.gRecords
+	case secProps:
+		return s.gOps
+	case secD354:
+		return s.gD354
+	case sec3D6A:
+		return s.g3D6A
+	case sec35C4:
+		return s.g35C4
+	case sec6F97, sec832D, secF43A, secC1C2, sec6742, sec1C78:
+		return func(c *cur, _ string) { gSmall(h, c) }
+	}
+	return nil
+}
+
+func (s *scanner) shufflePayloads() {
+	rng := rand.New(rand.NewSource(20261201))
+	shuf := func(a, z int) {
+		for i := z - 1; i > a; i-- {
+			j := a + rng.Intn(i-a+1)
+			s.b[i], s.b[j] = s.b[j], s.b[i]
 		}
 	}
-	// Health-style [ref8][hash][f32] records.
-	for _, h := range healthHashes {
-		var p [4]byte
-		binary.LittleEndian.PutUint32(p[:], h)
-		findAll(p[:], func(i int) {
-			if i >= 8 && i+8 <= n && s.b[i-5] == 0xF0 && s.u32(i-4) == 0 {
-				s.mark(i-8, i+8, knownHashes[h].Confidence)
-			}
-		})
+	for _, bl := range s.blocks {
+		shuf(bl.off, bl.off+bl.n)
 	}
-	// Loadout slot records [GameID u64][auxHash][category].
-	for _, h := range loadoutSlotHashes {
-		var p [4]byte
-		binary.LittleEndian.PutUint32(p[:], h)
-		findAll(p[:], func(i int) {
-			if i >= 8 && i+8 <= n {
-				switch s.u32(i + 4) {
-				case 0x16, 0x18, 0x0A, 0x03:
-					s.mark(i-8, i+8, levelDecoded)
-				}
-			}
-		})
-	}
-	// Ammo blocks: [ref4][0000][77 CA 96 DE] then 10-byte [04][u32][22|23][hash] fields.
-	findAll(ammoSig, func(i int) {
-		if i < 8 || s.b[i-5] != 0xF0 {
-			return
+	for _, sc := range s.secs {
+		for _, en := range sc.entries {
+			shuf(en[0]+12, en[0]+12+en[2])
 		}
-		s.mark(i-8, i+4, levelDecoded)
-		for j := i + 4; j+10 <= n && s.b[j] == 0x04 && (s.b[j+5] == 0x22 || s.b[j+5] == 0x23); j += 10 {
-			s.mark(j, j+10, levelDecoded)
-		}
-	})
-	// Camera frames: sig, 01, [4], 02, quat.
-	findAll(cameraSig, func(i int) {
-		if i+26 <= n && s.b[i+4] == 0x01 && s.b[i+9] == 0x02 {
-			s.mark(i, i+10, levelFramed)
-			s.mark(i, i+4, levelDecoded)
-			s.mark(i+10, i+26, levelDecoded)
-		}
-	})
-	for _, fp := range fixedPatterns {
-		findAll(fp.Bytes, func(i int) { s.mark(i, i+len(fp.Bytes), levelDecoded) })
 	}
 }
 
 func (s *scanner) run() {
-	s.walkRecords()
-	s.markRecords()
-	s.markPatterns()
-	s.markTLVs()
+	if !s.frameFile() {
+		s.regions = []Region{{"unframed", 0, len(s.b)}}
+		return
+	}
+	s.framed = true
+	if s.shuffle {
+		s.shufflePayloads()
+	}
+	present := map[uint32]bool{}
+	for _, sc := range s.secs {
+		present[sc.hash] = true
+	}
+	var o out
+	// Prelude: one block per section (H-300a); each block is read by the
+	// grammar of its section (H-300b, probable). A block is attributed only
+	// when exactly one grammar reads it exactly.
+	pst := s.stat("prelude blocks")
+	for i, bl := range s.blocks {
+		if bl.n == 0 {
+			continue
+		}
+		pst.Entries++
+		pst.Bytes += int64(bl.n)
+		var owner uint32
+		hits := 0
+		for _, h := range []uint32{secRecords, secProps, secD354, sec3D6A, sec35C4, sec6F97, sec832D, secF43A, secC1C2} {
+			if !present[h] {
+				continue
+			}
+			if h == secRecords {
+				if _, ok := s.recordsFrame(bl.off, bl.off+bl.n); ok {
+					owner, hits = h, hits+1
+				}
+				continue
+			}
+			o.reset()
+			c := &cur{b: s.b, p: bl.off, e: bl.off + bl.n, o: &o}
+			s.grammarFor(h)(c, "prelude")
+			if !c.bad && c.p == c.e {
+				owner, hits = h, hits+1
+			}
+		}
+		if hits != 1 {
+			continue
+		}
+		o.reset()
+		c := &cur{b: s.b, p: bl.off, e: bl.off + bl.n, o: &o}
+		if owner == secRecords {
+			s.gRecords(c, "prelude")
+		} else {
+			s.grammarFor(owner)(c, "prelude")
+		}
+		if !c.bad && c.p == c.e {
+			s.commit(&o)
+			s.blocks[i].owner = secName(owner)
+			pst.EntriesOK++
+			pst.BytesOK += int64(bl.n)
+		}
+	}
+	for _, sc := range s.secs {
+		g := s.grammarFor(sc.hash)
+		if g == nil {
+			continue
+		}
+		name := secName(sc.hash)
+		st := s.stat(name)
+		for _, en := range sc.entries {
+			if en[2] == 0 {
+				continue // start / end markers
+			}
+			st.Entries++
+			st.Bytes += int64(en[2])
+			o.reset()
+			c := &cur{b: s.b, p: en[0] + 12, e: en[0] + 12 + en[2], o: &o}
+			g(c, name)
+			if !c.bad && c.p == c.e {
+				s.commit(&o)
+				st.EntriesOK++
+				st.BytesOK += int64(en[2])
+			}
+		}
+	}
 }
 
 func hexPreview(b []byte, max int) string {
