@@ -19,8 +19,12 @@ type RoundAnalysis struct {
 	Loadouts []PlayerLoadout `json:"loadouts,omitempty"`
 	// Reconstructed shot events (position + aim at moment of fire)
 	Shots []ShotEvent `json:"shots,omitempty"`
-	// Health state changes per player
+	// Health state changes per player (unreliable, see dataQuality; superseded
+	// by PlayerLife)
 	HealthUpdates []HealthUpdate `json:"healthUpdates,omitempty"`
+	// Per-player health series and life events (DBNO, death) read from the
+	// player's PlayerLifeViewModel object in the HUD stream (RE pass 2).
+	PlayerLife []PlayerLife `json:"playerLife,omitempty"`
 	// Timer ticks and round phases
 	TimerTicks  []TimerTick  `json:"timerTicks,omitempty"`
 	TimerPhases []TimerPhase `json:"timerPhases,omitempty"`
@@ -354,6 +358,42 @@ type HealthUpdate struct {
 	DamageRate float32 `json:"damageRate,omitempty"` // hash 0x475BB68B
 	HitCounter float32 `json:"hitCounter,omitempty"` // hash 0xF634093A — running damage taken
 	HealthTime float32 `json:"healthTime,omitempty"` // hash 0x848F67CF
+}
+
+// PlayerLife is the life of one player during the action phase, read from the
+// PlayerLifeViewModel object linked to the player's PlayerViewModel by
+// PlayerLifeVM 0xC4DC5441 (H-320, validated 236/236). The prelude and the end
+// of the preparation phase carry the previous round's state and its reset
+// (H-322): the series starts at the action start.
+type PlayerLife struct {
+	PlayerIndex int    `json:"playerIndex"` // header player index, -1 if the HUD player is not in the header
+	Username    string `json:"username"`    // ReplayUserName of the HUD player
+	EntityID    uint32 `json:"entityId,omitempty"`
+	// Health is the series of states: one sample at the action start, then one
+	// per tick where Health, MaxHealth or PlayerLifeState changes.
+	Health []HealthSample `json:"health"`
+	// Events are the PlayerLifeState transitions to "dbno" (3) and "dead" (4).
+	Events []LifeEvent `json:"events,omitempty"`
+}
+
+// HealthSample is the state of a player's PlayerLifeViewModel after a tick.
+type HealthSample struct {
+	Tick      int     `json:"tick"`      // section tick (about 240 per second)
+	TimeSecs  float32 `json:"timeSecs"`  // elapsed round time, same clock as frames[].timeSecs
+	Health    int     `json:"health"`    // Health 0xC9762625
+	MaxHealth int     `json:"maxHealth"` // MaxHealth 0x72A64911
+	// LifeState is PlayerLifeState 0xA5F688E7 (H-321, validated): "alive" (0),
+	// "overheal" (1, Health > MaxHealth), "wounded" (2, Health <= 20 and
+	// transient states of the reset / finish-off), "dbno" (3), "dead" (4).
+	LifeState string `json:"lifeState"`
+}
+
+// LifeEvent is a PlayerLifeState transition after the action start.
+type LifeEvent struct {
+	Type          string  `json:"type"` // "death" (-> 4, validated) or "dbno" (-> 3, probable)
+	Tick          int     `json:"tick"`
+	TimeSecs      float32 `json:"timeSecs"`      // elapsed round time, same clock as frames[].timeSecs
+	CountdownSecs int     `json:"countdownSecs"` // round countdown shown at that tick (same unit as header.matchFeedback[].timeSecs)
 }
 
 // HealthEvent is a health change for any entity (player, drone, gadget).

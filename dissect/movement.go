@@ -393,231 +393,34 @@ func (r *Reader) scanDroneOperatorTail(startOffset int, typeBytes []byte) {
 	// foundDrone == 0 && prevDrone == 0 (still not viewing) → no event
 }
 
-// buildEntityMap scans the binary buffer for the entity ownership table
-// and maps entity refs to player indices. Call after all listeners
-// have processed but before r.b is freed.
+// buildEntityMap maps entity refs to player indices, then runs the analyses
+// that depend on the mapping. Call after all listeners have processed but
+// before r.b is freed.
 //
-// The table encodes player IDs (8-byte LE uint64 from Player.ID) followed
-// by ownership flags ending in {01|02} ff, then the entity ref (8 bytes LE,
-// 4-byte ref + 4 zero pad). Owner flag 01 = defender entity, 02 = attacker entity.
+// The "ownership table" searched by the legacy path is the ControllerChannel
+// element [id64 account][u8 f][u8 g]...[ref8 pawn if g&0x02] (H-326).
 func (r *Reader) buildEntityMap() {
-	entityToPlayer := make(map[uint32]int) // entityRef -> player index
-
-	for i, p := range r.Header.Players {
-		if p.ID == 0 {
-			continue
-		}
-		idBytes := make([]byte, 8)
-		binary.LittleEndian.PutUint64(idBytes, p.ID)
-
-		// Search for the 8-byte player ID in the buffer
-		for off := 0; off < len(r.b)-20; off++ {
-			found := true
-			for j := 0; j < 8; j++ {
-				if r.b[off+j] != idBytes[j] {
-					found = false
-					break
-				}
-			}
-			if !found {
-				continue
-			}
-
-			// Found player ID at off. Look for ownership flag ending in {01|02} ff
-			// followed by entity ref (xxxxYYf0 00000000, YY varies per round).
-			// Scan the next 12 bytes for the ff marker.
-			for k := off + 8; k < off+20 && k+8 < len(r.b); k++ {
-				if r.b[k] != 0xff {
-					continue
-				}
-				prevByte := r.b[k-1]
-				if prevByte != 0x01 && prevByte != 0x02 {
-					continue
-				}
-				// Check if next 8 bytes are an entity ref (xxxxYYf0 00000000)
-				// where YY varies per round (06 for R01, 05 for R02, etc.)
-				if k+8 >= len(r.b) {
-					continue
-				}
-				if r.b[k+4] != 0xf0 ||
-					r.b[k+5] != 0x00 || r.b[k+6] != 0x00 ||
-					r.b[k+7] != 0x00 || r.b[k+8] != 0x00 {
-					continue
-				}
-				entityRef := binary.LittleEndian.Uint32(r.b[k+1 : k+5])
-				entityToPlayer[entityRef] = i
-				log.Debug().
-					Str("player", p.Username).
-					Int("index", i).
-					Uint32("entityRef", entityRef).
-					Msg("entity_map")
-				break
-			}
-		}
+	// H-220 (RE pass 2, validated 234/234 on 24 rounds): the header player id
+	// is the account id64 of a HUD PlayerViewModel object; ControllerChannel
+	// gives the pawn entity of that account. The legacy heuristics below are a
+	// last resort for players the rule does not resolve (and for replays that
+	// do not follow the Y11S1 file model); they are reported per player in
+	// EntityMapMethod and in analysis.dataQuality.
+	entityToPlayer := r.readHUD()
+	byRule := len(entityToPlayer)
+	if byRule < len(r.Header.Players) {
+		r.legacyEntityMap(entityToPlayer)
 	}
-
-	// Resolve entity refs in position updates to player indices
 	for i := range r.PositionUpdates {
 		if idx, ok := entityToPlayer[r.PositionUpdates[i].EntityRef]; ok {
 			r.PositionUpdates[i].PlayerIndex = idx
 		}
 	}
-
-	// For unmapped players, use elimination with the top entities (by position count).
-	// Count positions per entity.
-	entityCounts := make(map[uint32]int)
-	for _, pu := range r.PositionUpdates {
-		entityCounts[pu.EntityRef]++
+	// The spawn-position swap broke 5 correct mappings in pass 2: run it only
+	// when no player was mapped by the account rule.
+	if byRule == 0 {
+		r.validateEntityMapBySpawn(entityToPlayer)
 	}
-
-	// Sort all entities by count descending to find the top N (N = player count).
-	type entityCount struct {
-		ref   uint32
-		count int
-	}
-	var sorted []entityCount
-	for ref, count := range entityCounts {
-		sorted = append(sorted, entityCount{ref, count})
-	}
-	sort.Slice(sorted, func(i, j int) bool { return sorted[i].count > sorted[j].count })
-
-	// Take the top len(players) entities as candidate player entities
-	nPlayers := len(r.Header.Players)
-	topEntities := make(map[uint32]bool)
-	for i := 0; i < nPlayers && i < len(sorted); i++ {
-		topEntities[sorted[i].ref] = true
-	}
-
-	// Find which players and top entities are still unmapped
-	mappedPlayers := make(map[int]bool)
-	mappedEntities := make(map[uint32]bool)
-	for ent, idx := range entityToPlayer {
-		mappedPlayers[idx] = true
-		mappedEntities[ent] = true
-	}
-
-	var unmappedEntities []uint32
-	for ref := range topEntities {
-		if !mappedEntities[ref] {
-			unmappedEntities = append(unmappedEntities, ref)
-		}
-	}
-	var unmappedPlayers []int
-	for i := range r.Header.Players {
-		if !mappedPlayers[i] {
-			unmappedPlayers = append(unmappedPlayers, i)
-		}
-	}
-
-	// N:N elimination using init block order.
-	// When multiple unmapped players remain, use the 61 73 85 FE init blocks
-	// to establish entity order, then match unmapped entities to unmapped players
-	// within each team (defense entities come first, then attack).
-	if len(unmappedPlayers) > 0 && len(unmappedEntities) > 0 {
-		initPat := []byte{0x61, 0x73, 0x85, 0xFE}
-		type initEntry struct {
-			ref    uint32
-			offset int
-		}
-		var allInits []initEntry
-		for i := 16; i < len(r.b)-4; i++ {
-			if r.b[i] == initPat[0] && r.b[i+1] == initPat[1] && r.b[i+2] == initPat[2] && r.b[i+3] == initPat[3] {
-				if i >= 12 {
-					ref := binary.LittleEndian.Uint32(r.b[i-12 : i-8])
-					allInits = append(allInits, initEntry{ref, i})
-				}
-			}
-		}
-
-		// Build init order for all entity refs (both mapped and unmapped)
-		entityInitOrder := make(map[uint32]int) // entity ref -> init index
-		for idx, entry := range allInits {
-			if _, exists := entityInitOrder[entry.ref]; !exists {
-				entityInitOrder[entry.ref] = idx
-			}
-		}
-
-		// Determine team split: find the largest gap between consecutive player inits
-		// to separate defenders (early) from attackers (late).
-		type playerInitInfo struct {
-			initIdx   int
-			playerIdx int
-			teamIndex int
-		}
-		var playerInits []playerInitInfo
-		for ref, pIdx := range entityToPlayer {
-			if iIdx, ok := entityInitOrder[ref]; ok {
-				playerInits = append(playerInits, playerInitInfo{iIdx, pIdx, r.Header.Players[pIdx].TeamIndex})
-			}
-		}
-		sort.Slice(playerInits, func(i, j int) bool { return playerInits[i].initIdx < playerInits[j].initIdx })
-
-		// Classify unmapped entities by init position relative to known players.
-		// If we have mapped players from both teams, use their init range to classify.
-		// Otherwise, just sort all unmapped entities by init order and match 1:1.
-		unmappedEntitySet := make(map[uint32]bool)
-		for _, ref := range unmappedEntities {
-			unmappedEntitySet[ref] = true
-		}
-
-		// Sort unmapped entities by their init order
-		type entityInit struct {
-			ref     uint32
-			initIdx int
-		}
-		var unmappedEntityInits []entityInit
-		for _, ref := range unmappedEntities {
-			if iIdx, ok := entityInitOrder[ref]; ok {
-				unmappedEntityInits = append(unmappedEntityInits, entityInit{ref, iIdx})
-			}
-		}
-		sort.Slice(unmappedEntityInits, func(i, j int) bool {
-			return unmappedEntityInits[i].initIdx < unmappedEntityInits[j].initIdx
-		})
-
-		// Sort unmapped players: group by team, maintain order within each team.
-		// Defense players (early inits) come first, then attack players (late inits).
-		// Within a team, maintain header order (which is init order).
-		var unmappedDef, unmappedAtk []int
-		for _, pIdx := range unmappedPlayers {
-			if r.Header.Players[pIdx].TeamIndex == 0 {
-				unmappedDef = append(unmappedDef, pIdx)
-			} else {
-				unmappedAtk = append(unmappedAtk, pIdx)
-			}
-		}
-		// Defense first, then attack — matches init block order
-		orderedUnmappedPlayers := append(unmappedDef, unmappedAtk...)
-
-		// Match 1:1 by init order
-		n := len(orderedUnmappedPlayers)
-		if len(unmappedEntityInits) < n {
-			n = len(unmappedEntityInits)
-		}
-		for i := 0; i < n; i++ {
-			pIdx := orderedUnmappedPlayers[i]
-			ref := unmappedEntityInits[i].ref
-			entityToPlayer[ref] = pIdx
-			for j := range r.PositionUpdates {
-				if r.PositionUpdates[j].EntityRef == ref {
-					r.PositionUpdates[j].PlayerIndex = pIdx
-				}
-			}
-			log.Debug().
-				Str("player", r.Header.Players[pIdx].Username).
-				Int("index", pIdx).
-				Uint32("entityRef", ref).
-				Int("initOrder", unmappedEntityInits[i].initIdx).
-				Msg("entity_map_init_order")
-		}
-	}
-
-	// ── Spawn-position validation ──
-	// The init-order heuristic can mis-assign players across teams.
-	// Detect and fix by comparing each player's first position to their team's
-	// average. If a defender spawns near attackers (or vice versa), find the
-	// corresponding swap partner and correct both.
-	r.validateEntityMapBySpawn(entityToPlayer)
 
 	mapped := 0
 	for range entityToPlayer {
@@ -3740,5 +3543,222 @@ func (r *Reader) scanEntityHealthEvents() {
 	}
 	if withHealth > 0 {
 		log.Debug().Int("entitiesWithHealth", withHealth).Msg("entity_health_events_scanned")
+	}
+}
+
+// legacyEntityMap is the pre-pass-2 mapping, applied only to header players
+// the account rule left unmapped and to entities it did not claim: a raw
+// search of the header id followed by {01|02} ff and an entity ref, then an
+// N:N elimination by init-block order (wrong 45/78 times in pass 2).
+func (r *Reader) legacyEntityMap(entityToPlayer map[uint32]int) {
+	ruleMapped := make(map[int]bool)
+	for _, idx := range entityToPlayer {
+		ruleMapped[idx] = true
+	}
+
+	for i, p := range r.Header.Players {
+		if p.ID == 0 || ruleMapped[i] {
+			continue
+		}
+		idBytes := make([]byte, 8)
+		binary.LittleEndian.PutUint64(idBytes, p.ID)
+
+		// Search for the 8-byte player ID in the buffer
+		for off := 0; off < len(r.b)-20; off++ {
+			found := true
+			for j := 0; j < 8; j++ {
+				if r.b[off+j] != idBytes[j] {
+					found = false
+					break
+				}
+			}
+			if !found {
+				continue
+			}
+
+			// Found player ID at off. Look for ownership flag ending in {01|02} ff
+			// followed by entity ref (xxxxYYf0 00000000, YY varies per round).
+			// Scan the next 12 bytes for the ff marker.
+			for k := off + 8; k < off+20 && k+8 < len(r.b); k++ {
+				if r.b[k] != 0xff {
+					continue
+				}
+				prevByte := r.b[k-1]
+				if prevByte != 0x01 && prevByte != 0x02 {
+					continue
+				}
+				// Check if next 8 bytes are an entity ref (xxxxYYf0 00000000)
+				// where YY varies per round (06 for R01, 05 for R02, etc.)
+				if k+8 >= len(r.b) {
+					continue
+				}
+				if r.b[k+4] != 0xf0 ||
+					r.b[k+5] != 0x00 || r.b[k+6] != 0x00 ||
+					r.b[k+7] != 0x00 || r.b[k+8] != 0x00 {
+					continue
+				}
+				entityRef := binary.LittleEndian.Uint32(r.b[k+1 : k+5])
+				if prev, taken := entityToPlayer[entityRef]; taken && ruleMapped[prev] {
+					continue
+				}
+				entityToPlayer[entityRef] = i
+				if i < len(r.EntityMapMethod) {
+					r.EntityMapMethod[i] = MapLegacyIDScan
+				}
+				log.Debug().
+					Str("player", p.Username).
+					Int("index", i).
+					Uint32("entityRef", entityRef).
+					Msg("entity_map")
+				break
+			}
+		}
+	}
+
+	// For unmapped players, use elimination with the top entities (by position count).
+	// Count positions per entity.
+	entityCounts := make(map[uint32]int)
+	for _, pu := range r.PositionUpdates {
+		entityCounts[pu.EntityRef]++
+	}
+
+	// Sort all entities by count descending to find the top N (N = player count).
+	type entityCount struct {
+		ref   uint32
+		count int
+	}
+	var sorted []entityCount
+	for ref, count := range entityCounts {
+		sorted = append(sorted, entityCount{ref, count})
+	}
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].count > sorted[j].count })
+
+	// Take the top len(players) entities as candidate player entities
+	nPlayers := len(r.Header.Players)
+	topEntities := make(map[uint32]bool)
+	for i := 0; i < nPlayers && i < len(sorted); i++ {
+		topEntities[sorted[i].ref] = true
+	}
+
+	// Find which players and top entities are still unmapped
+	mappedPlayers := make(map[int]bool)
+	mappedEntities := make(map[uint32]bool)
+	for ent, idx := range entityToPlayer {
+		mappedPlayers[idx] = true
+		mappedEntities[ent] = true
+	}
+
+	var unmappedEntities []uint32
+	for ref := range topEntities {
+		if !mappedEntities[ref] {
+			unmappedEntities = append(unmappedEntities, ref)
+		}
+	}
+	var unmappedPlayers []int
+	for i := range r.Header.Players {
+		if !mappedPlayers[i] {
+			unmappedPlayers = append(unmappedPlayers, i)
+		}
+	}
+
+	// N:N elimination using init block order.
+	// When multiple unmapped players remain, use the 61 73 85 FE init blocks
+	// to establish entity order, then match unmapped entities to unmapped players
+	// within each team (defense entities come first, then attack).
+	if len(unmappedPlayers) > 0 && len(unmappedEntities) > 0 {
+		initPat := []byte{0x61, 0x73, 0x85, 0xFE}
+		type initEntry struct {
+			ref    uint32
+			offset int
+		}
+		var allInits []initEntry
+		for i := 16; i < len(r.b)-4; i++ {
+			if r.b[i] == initPat[0] && r.b[i+1] == initPat[1] && r.b[i+2] == initPat[2] && r.b[i+3] == initPat[3] {
+				if i >= 12 {
+					ref := binary.LittleEndian.Uint32(r.b[i-12 : i-8])
+					allInits = append(allInits, initEntry{ref, i})
+				}
+			}
+		}
+
+		// Build init order for all entity refs (both mapped and unmapped)
+		entityInitOrder := make(map[uint32]int) // entity ref -> init index
+		for idx, entry := range allInits {
+			if _, exists := entityInitOrder[entry.ref]; !exists {
+				entityInitOrder[entry.ref] = idx
+			}
+		}
+
+		// Determine team split: find the largest gap between consecutive player inits
+		// to separate defenders (early) from attackers (late).
+		type playerInitInfo struct {
+			initIdx   int
+			playerIdx int
+			teamIndex int
+		}
+		var playerInits []playerInitInfo
+		for ref, pIdx := range entityToPlayer {
+			if iIdx, ok := entityInitOrder[ref]; ok {
+				playerInits = append(playerInits, playerInitInfo{iIdx, pIdx, r.Header.Players[pIdx].TeamIndex})
+			}
+		}
+		sort.Slice(playerInits, func(i, j int) bool { return playerInits[i].initIdx < playerInits[j].initIdx })
+
+		// Classify unmapped entities by init position relative to known players.
+		// If we have mapped players from both teams, use their init range to classify.
+		// Otherwise, just sort all unmapped entities by init order and match 1:1.
+		unmappedEntitySet := make(map[uint32]bool)
+		for _, ref := range unmappedEntities {
+			unmappedEntitySet[ref] = true
+		}
+
+		// Sort unmapped entities by their init order
+		type entityInit struct {
+			ref     uint32
+			initIdx int
+		}
+		var unmappedEntityInits []entityInit
+		for _, ref := range unmappedEntities {
+			if iIdx, ok := entityInitOrder[ref]; ok {
+				unmappedEntityInits = append(unmappedEntityInits, entityInit{ref, iIdx})
+			}
+		}
+		sort.Slice(unmappedEntityInits, func(i, j int) bool {
+			return unmappedEntityInits[i].initIdx < unmappedEntityInits[j].initIdx
+		})
+
+		// Sort unmapped players: group by team, maintain order within each team.
+		// Defense players (early inits) come first, then attack players (late inits).
+		// Within a team, maintain header order (which is init order).
+		var unmappedDef, unmappedAtk []int
+		for _, pIdx := range unmappedPlayers {
+			if r.Header.Players[pIdx].TeamIndex == 0 {
+				unmappedDef = append(unmappedDef, pIdx)
+			} else {
+				unmappedAtk = append(unmappedAtk, pIdx)
+			}
+		}
+		// Defense first, then attack — matches init block order
+		orderedUnmappedPlayers := append(unmappedDef, unmappedAtk...)
+
+		// Match 1:1 by init order
+		n := len(orderedUnmappedPlayers)
+		if len(unmappedEntityInits) < n {
+			n = len(unmappedEntityInits)
+		}
+		for i := 0; i < n; i++ {
+			pIdx := orderedUnmappedPlayers[i]
+			ref := unmappedEntityInits[i].ref
+			entityToPlayer[ref] = pIdx
+			if pIdx < len(r.EntityMapMethod) {
+				r.EntityMapMethod[pIdx] = MapLegacyInitOrd
+			}
+			log.Debug().
+				Str("player", r.Header.Players[pIdx].Username).
+				Int("index", pIdx).
+				Uint32("entityRef", ref).
+				Int("initOrder", unmappedEntityInits[i].initIdx).
+				Msg("entity_map_init_order")
+		}
 	}
 }

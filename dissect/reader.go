@@ -60,6 +60,12 @@ type Reader struct {
 	TimerPhases     []TimerPhase     `json:"timerPhases,omitempty"`
 	DefuserTicks    []DefuserTick    `json:"defuserTicks,omitempty"`
 	RecordingPlayer int              `json:"recordingPlayer"` // player index of the recorded POV, -1 if unknown
+	// HUD holds the player life series, life events and the player <-> pawn
+	// mapping read from the HUDChannel / ControllerChannel streams (RE pass 2).
+	HUD *HUDState `json:"-"`
+	// EntityMapMethod[i] is how header player i was matched to its pawn entity
+	// (MapByAccount, MapByName, MapLegacyIDScan, MapLegacyInitOrd, MapNone).
+	EntityMapMethod []string `json:"-"`
 	Scoreboard      Scoreboard
 }
 
@@ -266,6 +272,7 @@ func (r *Reader) Read() (err error) {
 	if !r.readPartial {
 		r.reconcileOperatorSwaps()
 		r.buildEntityMap()
+		r.correctKillTimes()
 		r.roundEnd()
 	}
 	r.b = nil

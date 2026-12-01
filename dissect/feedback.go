@@ -209,59 +209,25 @@ func readMatchFeedback(r *Reader) error {
 			}
 		}
 		if isFinishOff {
+			// RE pass 2 (H-324, validated on 24 rounds): the game re-writes the
+			// messages already in the killfeed list each time a new message is
+			// created (93/93), and the re-written message carries the
+			// Duration / StartAnimation flag tested above. It is neither a second
+			// kill nor a DBNO: the former "kill -> DBNO" conversion made 67/80
+			// published DBNOs fall on the death time and dated 42/80 kills at
+			// another message. Real DBNOs come from PlayerLifeState -> 3 in the
+			// HUD stream (analysis.lifeEvents). A re-sent message is dropped when
+			// its victim already has a kill, otherwise it is a normal kill.
 			for i := len(r.MatchFeedback) - 1; i >= 0; i-- {
 				val := r.MatchFeedback[i]
-				if val.Type == Kill && val.Target == u.Target && val.DBNOBy != "" {
+				if val.Type == Kill && val.Target == u.Target {
+					log.Debug().
+						Str("killer", username).
+						Str("target", u.Target).
+						Msg("re-sent kill message ignored")
 					return nil
 				}
 			}
-			for i := len(r.MatchFeedback) - 1; i >= 0; i-- {
-				val := &r.MatchFeedback[i]
-				if (val.Type == Kill || val.Type == DBNO) && val.Target == u.Target {
-					knocker := val.Username
-					if val.Type == Kill {
-						val.Type = DBNO
-						log.Debug().
-							Str("knocker", knocker).
-							Str("target", u.Target).
-							Msg("converted kill to DBNO")
-					}
-					u.DBNOBy = knocker
-					u.Username = knocker
-					if username != knocker {
-						u.FinishedBy = username
-					}
-					log.Debug().
-						Str("finisher", username).
-						Str("knocker", knocker).
-						Str("target", u.Target).
-						Msg("DBNO finish-off: kill credited to knocker")
-					break
-				}
-			}
-			if u.DBNOBy == "" {
-				dbnoEvent := MatchUpdate{
-					Type:          DBNO,
-					Username:      username,
-					Target:        u.Target,
-					Time:          u.Time,
-					TimeInSeconds: u.TimeInSeconds,
-				}
-				r.MatchFeedback = append(r.MatchFeedback, dbnoEvent)
-				u.DBNOBy = username
-				log.Debug().
-					Str("knocker", username).
-					Str("target", u.Target).
-					Msg("synthesized DBNO for finish-off")
-			}
-			if r.Header.CodeVersion < Y10S4 && len(r.lastKillerFromScoreboard) > 0 && r.lastKillerFromScoreboard != u.Username &&
-				r.isValidScoreboardCorrection(r.lastKillerFromScoreboard, u.Target) {
-				u.usernameFromScoreboard = r.lastKillerFromScoreboard
-			}
-			r.lastKillerFromScoreboard = ""
-			r.MatchFeedback = append(r.MatchFeedback, u)
-			log.Debug().Interface("match_update", u).Send()
-			return nil
 		}
 		inOvertime := false
 		defuserPlantTime := float64(-1)

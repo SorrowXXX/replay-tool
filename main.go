@@ -360,7 +360,7 @@ func buildOutput(reader *dissect.Reader, rawData []byte, headerOnly bool) FullOu
 
 		output.Analysis = analysis.AnalyzeRoundWithLibraryPositions(rawData, players, libPositions, entityToPlayer)
 		output.Analysis.DataQuality = map[string]string{
-			"healthUpdates":                      "unreliable: hash 0x4171D3C3 never carries a player entity id (pass 1, 22 rounds); values are not player health and playerIndex is guessed. Real player health is property Health 0xC9762625 (not exposed yet)",
+			"healthUpdates":                      "unreliable: hash 0x4171D3C3 never carries a player entity id (pass 1, 22 rounds); values are not player health and playerIndex is guessed. Superseded by playerLife (pass 2)",
 			"reviveEvents":                       "unreliable: derived from healthUpdates",
 			"destructionEvents":                  "unverified: derived from hash 0x4171D3C3 on non-player entities",
 			"cameraFrames":                       "per-player aim samples (D group bit 1 of the record that contains them, H-209), not the recording player's camera",
@@ -371,6 +371,14 @@ func buildOutput(reader *dissect.Reader, rawData []byte, headerOnly bool) FullOu
 			"binaryFeedback.healthRatio":         "Health/MaxHealth (hash 0xFB9DBF08, validated 852/854), formerly killRange",
 			"binaryFeedback.previousHealthRatio": "probable: health ratio before the hit (hash 0xC9527BDD), formerly killDamage",
 			"binaryFeedback.playerLifeState":     "probable: life-state enum (hash 0xA5F688E7), formerly hitZone; not related to the headshot",
+			"binaryFeedback[type=dbno]":          "unreliable: emitted when the Duration/StartAnimation flag 0x7F29E296 is near a kill record; that flag marks a killfeed message re-sent by the game (H-324), not a DBNO. Use playerLife[].events",
+			"players.entityId":                   entityMapQuality(reader),
+			"players.killedAtSecs":               "unverified: last frame time of the player; the validated death time is playerLife[].events[type=death]",
+			"playerLife.health":                  "validated: Health / MaxHealth / PlayerLifeState of the player's PlayerLifeViewModel (H-320 236/236, H-321 states checked against Health); starts at the action start, the prelude and the preparation reset are ignored (H-322, probable)",
+			"playerLife.events[type=death]":      "validated: PlayerLifeState -> 4 (H-323: killfeed message within 10 ticks 171/173, MatchDeaths+1 173/174, block word +0x004 172/172)",
+			"playerLife.events[type=dbno]":       "probable: PlayerLifeState -> 3 (H-322; crawling pawn 10/10); the player who downed is not known",
+			"header.matchFeedback":               "kills: no more kill -> DBNO conversion (H-324: 67/80 published DBNOs were deaths); the time of a kill is the countdown at its victim's death (PlayerLifeState -> 4) when known; DBNO entries are no longer produced for Y11S1",
+			"gameEvents[type=dbno]":              "probable: from playerLife[].events[type=dbno] (PlayerLifeState -> 3); the player who downed is not known",
 		}
 
 		// Populate operator swaps from the library's already-resolved MatchFeedback.
@@ -493,6 +501,8 @@ func buildOutput(reader *dissect.Reader, rawData []byte, headerOnly bool) FullOu
 				Headshot: hs,
 			})
 		}
+		output.Analysis.PlayerLife = buildPlayerLife(reader, output.Analysis.RoundDuration)
+		gameEvents = append(gameEvents, dbnoGameEvents(output.Analysis.PlayerLife, output.Analysis.RoundDuration)...)
 		gameEvents = append(gameEvents, analysis.GameEvent{
 			Type:     "round_end",
 			TimeSecs: output.Analysis.RoundDuration,

@@ -29,7 +29,12 @@ Comprehensive Rainbow Six Siege `.rec` replay file analyzer. Extracts position t
 - **Library loadouts** (`libraryLoadouts[]`) — top-level array with weapon entity refs, init capacities, hashes
 
 ### Health Tracking
-- Health property hash `0x4171D3C3` with co-located sub-properties:
+- **Player life** (`analysis.playerLife[]`, RE pass 2) — per player, read from the
+  player's `PlayerLifeViewModel` in the HUD stream: a health series (`tick`,
+  `timeSecs`, `health`, `maxHealth`, `lifeState` = alive / overheal / wounded /
+  dbno / dead) starting at the action start, and life events (`death`,
+  validated: `PlayerLifeState` → 4; `dbno`, probable: → 3)
+- Legacy (unreliable, see `dataQuality`): health property hash `0x4171D3C3` with co-located sub-properties:
   - `0xC2D846F8` — max HP
   - `0x475BB68B` — damage rate
   - `0xF634093A` — hit counter
@@ -46,7 +51,8 @@ Comprehensive Rainbow Six Siege `.rec` replay file analyzer. Extracts position t
   - `0x65DD6CF8` — canonical weapon hash per kill (consistent across same-weapon kills)
   - `0x4EA45BC3` — corroborating headshot byte
 - **Decoded enums**: `KillEnum3 - 1 = AttackerTeam`, `KillEnum4 - 1 = VictimTeam` (verified across 7 kills)
-- **DBNO attribution** — `dbnoBy`, `finishedBy` fields on `matchFeedback` entries
+- **Kill times** — a killfeed kill takes the countdown of its victim's death (`PlayerLifeState` → 4) when known
+- **No DBNO inference from the killfeed** (pass 2): the old "kill → DBNO" conversion read re-sent killfeed messages as DBNOs; real DBNOs are in `analysis.playerLife[].events`
 
 ### Round-End Scoreboard
 - `header.scoreboard[]` — final tallies per player ID (score, assists, round-assists)
@@ -138,6 +144,20 @@ go run ./cmd/killdecode match-R01.rec
 
 ## Output Format
 
+> **Breaking changes (reverse-engineering pass 2).**
+> - `analysis.players[].entityId` (and everything attached to players through
+>   it: frames, shots, loadouts, ammo, reinforcements, barricade owners…) now
+>   comes from the account-id rule (header player id → `ControllerChannel` pawn);
+>   the old init-order fallback gave a wrong entity to 33 % of the players.
+>   Unresolved players are listed in `dataQuality["players.entityId"]`.
+> - `header.matchFeedback`: no more `DBNO` entries inferred from the killfeed and
+>   no more `dbnoBy` / `finishedBy` on Y11S1 kills (they were re-sent messages,
+>   67/80 "DBNOs" were deaths); the kill is credited to the `KillerName` of its
+>   message; `time` / `timeSecs` of a kill is the countdown at the victim's
+>   death. `gameEvents` follow (`dbno` events now come from `playerLife`).
+> - New: `analysis.playerLife[]` (health series + death / DBNO events). New
+>   `dataQuality` keys. `healthUpdates` is kept but superseded.
+>
 > **Breaking changes (reverse-engineering pass 1).** Bone keys renamed
 > (`hoX…hqW` → `lfoX…lfqW`, `coX…cqW` → `rfoX…rfqW`, shots `hqX…` → `lfqX…`,
 > `headAimYaw/Pitch` → `leftFootYaw/Pitch`); kill fields renamed (`killRange` →
@@ -162,10 +182,9 @@ go run ./cmd/killdecode match-R01.rec
         "username": "Killer",
         "target": "Victim",
         "headshot": true,
-        "time": "1:03",       // mm:ss countdown
-        "timeSecs": 63,        // raw countdown seconds
-        "dbnoBy": "Knocker",   // who downed first (if different)
-        "finishedBy": "Killer"
+        "time": "1:03",       // mm:ss countdown at the victim's death (PlayerLifeState -> 4)
+        "timeSecs": 63         // raw countdown seconds
+        // "dbnoBy" / "finishedBy": pre-Y11S1 heuristics only, no longer produced for Y11S1
       }
     ],
     "scoreboard": [
@@ -188,7 +207,17 @@ go run ./cmd/killdecode match-R01.rec
       }
     ],
     "shots": [...],
-    "healthUpdates": [
+    "playerLife": [
+      {
+        "playerIndex": 3, "username": "...", "entityId": 4026745060,
+        "health": [
+          { "tick": 11128, "timeSecs": 43, "health": 110, "maxHealth": 110, "lifeState": "alive" },
+          { "tick": 22696, "timeSecs": 90.26, "health": 65, "maxHealth": 110, "lifeState": "alive" }
+        ],
+        "events": [ { "type": "death", "tick": 22722, "timeSecs": 90.37, "countdownSecs": 132 } ]
+      }
+    ],
+    "healthUpdates": [              // unreliable (see dataQuality), superseded by playerLife
       {
         "playerIndex": 5, "health": 100, "state": "alive",
         "maxHealth": 100, "damageRate": 0.08, "hitCounter": 1, "healthTime": 0
@@ -321,7 +350,9 @@ r6-replay-tool/
 - [x] Bomb plant location + bomb site classification
 - [x] Round outcome (winning team + win condition)
 - [x] Round-end scoreboard
-- [x] DBNO attribution (`dbnoBy` / `finishedBy`)
+- [x] ~~DBNO attribution (`dbnoBy` / `finishedBy`)~~ — removed for Y11S1 in RE pass 2 (artefact of re-sent killfeed messages)
+- [x] Player ↔ entity mapping by account id64 + `ControllerChannel` (RE pass 2)
+- [x] Player health series and death / DBNO events from `PlayerLifeViewModel` (RE pass 2)
 - [x] Library loadouts (entity refs + capacities)
 - [x] Defuser timer ticks
 - [x] Operator swap events (Y10S4+ library + pre-Y10S4 binary)
