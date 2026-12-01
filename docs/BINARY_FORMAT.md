@@ -24,11 +24,9 @@ listeners look for; the byte-exact layout is the file model below):
 > implements every grammar below.
 >
 > **Pass 2 (tag "pass 2").** Re-tested by an independent validator on **24
-> rounds from 12 matches**: the 8 sample rounds (04-27_20-11 R03, R08;
-> 04-29_14-17 R01, R05; 05-01_18-08 R05; 05-03_12-30 R03; 05-04_17-06 R02,
-> R06) and 16 rounds of 7 other matches (04-24_23-50 R01; 04-27_20-59 R02,
-> R04, R07, R11; 05-01_18-32 R02, R05; 05-03_18-12 R01, R04; 05-03_19-05
-> R01, R03, R06; 05-04_16-22 R02, R05; 05-04_16-49 R01, R03). The analyzer
+> rounds from 12 matches**: the 8 sample rounds (5 matches) and 16 rounds of
+> the 7 other matches of the corpus (all Y11S1_Alpha03 Bomb matches; match
+> identifiers are not published). The analyzer
 > JSON was never used as ground truth in pass 2 (it was wrong for 33 % of the
 > player ↔ entity pairs, H-220); the truths are the account id64 written in
 > the pawn records, the pawn freezing after a death, crawling during a DBNO,

@@ -367,6 +367,20 @@ r6-replay-tool/
 - [SorrowXXX](https://github.com/SorrowXXX) — extended kill TLVs, health sub-properties, DBNO window expansion, scoreboard surfacing, library loadouts, defuser tick stream, DBNO attribution (PR #1, PR #2)
 - Based on [r6-dissect](https://github.com/redraskal/r6-dissect) by redraskal
 
+## Contributing
+
+The `.rec` format is being reverse engineered in measured passes. Every byte of a
+decompressed replay is classed as decoded, probable, framed (structure known) or
+unknown; after pass 2: 16.6 % decoded, 19.4 % probable, 63.9 % framed, 0 % unknown
+(79 rounds, Y11S1).
+
+- Format reference: [`docs/BINARY_FORMAT.md`](docs/BINARY_FORMAT.md)
+- Measure your change: `go run ./cmd/coverage -top 30 <file.rec | folder>`
+- Record a controlled replay: [`docs/CONTROLLED_REPLAYS.md`](docs/CONTROLLED_REPLAYS.md)
+- Open an issue or a pull request. Replays from other seasons are welcome too.
+
+Independent fan project, not affiliated with or endorsed by Ubisoft.
+
 ## License
 
 MIT
