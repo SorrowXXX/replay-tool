@@ -537,13 +537,16 @@ func ExtractLoadouts(data []byte, players []PlayerInfo) []PlayerLoadout {
 		catWep  = 0x0A
 		catGadg = 0x03
 
-		// CRC32 hashes of slot names (reverse-engineered from binary inspection)
-		slotPrimaryWeapon   uint32 = 3268402276 // "PrimaryWeapon"
-		slotMeleeWeapon     uint32 = 1696241262 // "MeleeWeapon"
-		slotReinforcement   uint32 = 2606078005 // "Reinforcement" (wall reinforcement, defenders)
-		slotSecondaryWeapon uint32 = 1893246388 // "SecondaryWeapon"
-		slotSecondaryGadget uint32 = 2947831256 // "SecondaryGadget"
-		slotOperatorGadget  uint32 = 497232904  // "OperatorGadget" (signature gadget, e.g. Bandit's SHOCK WIRE)
+		// Slot keys = CRC32 of the slot name (H-101, validated on 22 rounds / 12
+		// matches: 220/220 player SPAWNs). The hex values once listed in
+		// docs/BINARY_FORMAT.md (0xC2C7C124, 0x651572EE, 0x70DAB934) were wrong;
+		// the decimal constants below were always the right ones.
+		slotPrimaryWeapon   uint32 = 3268402276 // 0xC2CFDC64 "PrimaryWeapon"
+		slotMeleeWeapon     uint32 = 1696241262 // 0x651A966E "MeleeWeapon"
+		slotReinforcement   uint32 = 2606078005 // 0x9B559835 "Reinforcement" (wall reinforcement, defenders)
+		slotSecondaryWeapon uint32 = 1893246388 // 0x70D8A5B4 "SecondaryWeapon"
+		slotSecondaryGadget uint32 = 2947831256 // 0xAFB455D8 "SecondaryGadget"
+		slotPrimaryGadget   uint32 = 497232904  // 0x1DA32C08 "PrimaryGadget" (signature gadget, e.g. Bandit's SHOCK WIRE; not "OperatorGadget")
 	)
 
 	scanLimit := len(data) / 4
@@ -565,7 +568,7 @@ func ExtractLoadouts(data []byte, players []PlayerInfo) []PlayerLoadout {
 
 		// Filter to known slot hashes
 		switch auxHash {
-		case slotPrimaryWeapon, slotMeleeWeapon, slotReinforcement, slotSecondaryWeapon, slotSecondaryGadget, slotOperatorGadget:
+		case slotPrimaryWeapon, slotMeleeWeapon, slotReinforcement, slotSecondaryWeapon, slotSecondaryGadget, slotPrimaryGadget:
 			// Valid slot hash
 		default:
 			continue
@@ -657,7 +660,7 @@ func ExtractLoadouts(data []byte, players []PlayerInfo) []PlayerLoadout {
 				if pl.Reinforcement.GameID == 0 {
 					pl.Reinforcement = item
 				}
-			case slotOperatorGadget:
+			case slotPrimaryGadget:
 				if pl.PrimaryGadget.GameID == 0 {
 					pl.PrimaryGadget = item
 				}

@@ -6,13 +6,22 @@ import (
 	"math"
 )
 
-// Bone Magic markers
+// Bone Magic markers.
+//
+// Pass 1 (H-205, validated on 22 rounds / 12 matches): these are NOT head and
+// chest bones. In the list group of a player record (H-203) an item is
+// [type u8][hash u32][payload]; BMA = cnt 2 + type 0x00 + hash 0x58988870 =
+// crc32("LeftFoot"), BMB = end of the LeftFoot item + type 0x00 + hash
+// 0x9B14362C = crc32("RightFoot"). In the world-space list (X=0, a=3) the foot
+// sits 0.33 m (median) from the root point and 0.11–0.13 m above it. The
+// Head*/Chest* field names (and the hoX…/coX… JSON keys) are kept for
+// compatibility; read them as LeftFoot / RightFoot.
 var (
-	boneMagicA = []byte{0x02, 0x00, 0x70, 0x88, 0x98, 0x58} // head bone
-	boneMagicB = []byte{0x00, 0x2C, 0x36, 0x14, 0x9B}       // chest bone
+	boneMagicA = []byte{0x02, 0x00, 0x70, 0x88, 0x98, 0x58} // "head" = LeftFoot item
+	boneMagicB = []byte{0x00, 0x2C, 0x36, 0x14, 0x9B}       // "chest" = RightFoot item
 )
 
-// ExtractBoneData scans for BMA (head) and BMB (chest) bone data within
+// ExtractBoneData scans for BMA ("head" = LeftFoot) and BMB ("chest" = RightFoot) data within
 // FC-UPDATE movement packets and attaches them to the position frame from the
 // SAME packet.
 //
@@ -25,18 +34,18 @@ var (
 // Spec for in-packet layout:
 //
 //	BMA at offset i:
-//	  [i:i+6]     = 02 00 70 88 98 58   (head magic)
-//	  [i+6:i+18]  = head offset XYZ (|x|,|y|,|z| < 2)
-//	  [i+18:i+22] = separator 1.0
-//	  [i+22:i+38] = aim quaternion (unit)
-//	  [i+38:i+42] = separator 1.0
+//	  [i:i+6]     = 02 00 70 88 98 58   (cnt 2, type 0x00, hash LeftFoot)
+//	  [i+6:i+18]  = LeftFoot XYZ (|x|,|y|,|z| < 2)
+//	  [i+18:i+22] = f32 1.0
+//	  [i+22:i+38] = LeftFoot quaternion (unit) — not an aim direction
+//	  [i+38:i+42] = f32 weight in [0,1] (often 1.0)
 //
 //	BMB IMMEDIATELY AFTER BMA — within [BMAstart+36, BMAstart+46]:
-//	  [j:j+5]     = 00 2C 36 14 9B      (chest magic)
-//	  [j+5:j+17]  = chest offset XYZ
-//	  [j+17:j+21] = separator 1.0
-//	  [j+21:j+37] = chest quaternion
-//	  [j+37:j+41] = separator 1.0
+//	  [j:j+5]     = 00 2C 36 14 9B      (type 0x00, hash RightFoot)
+//	  [j+5:j+17]  = RightFoot XYZ
+//	  [j+17:j+21] = f32 1.0
+//	  [j+21:j+37] = RightFoot quaternion
+//	  [j+37:j+41] = f32 weight
 //
 // pktSize at offset-8 from FC-UPDATE pattern is NOT reliable in Y11S1 binaries
 // (always 0 across 106 K packets in observed data), so we use a fixed-size
@@ -164,8 +173,8 @@ func ExtractBoneData(data []byte, tracks []*internalTrack) {
 	}
 }
 
-// decodeBMAPayload validates the 36-byte head bone payload following BMA magic
-// and returns the head offset XYZ + aim quaternion. okA=false on validation fail.
+// decodeBMAPayload validates the 36-byte LeftFoot item payload following BMA
+// magic and returns its XYZ + quaternion (H-205). okA=false on validation fail.
 func decodeBMAPayload(data []byte, magicOff int) (hoX, hoY, hoZ, qx, qy, qz, qw float32, okA bool) {
 	payloadOff := magicOff + 6
 	if payloadOff+36 > len(data) {
@@ -192,7 +201,7 @@ func decodeBMAPayload(data []byte, magicOff int) (hoX, hoY, hoZ, qx, qy, qz, qw 
 	return
 }
 
-// decodeBMBPayload validates the 36-byte chest bone payload following BMB magic.
+// decodeBMBPayload validates the 36-byte RightFoot item payload following BMB magic.
 func decodeBMBPayload(data []byte, magicOff int) (coX, coY, coZ, cqx, cqy, cqz, cqw float32, okB bool) {
 	payloadOff := magicOff + 5
 	if payloadOff+36 > len(data) {

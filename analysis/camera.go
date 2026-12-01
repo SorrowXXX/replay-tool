@@ -9,6 +9,17 @@ import (
 // ExtractCameraFrames detects camera look-direction packets (Pass 4).
 // Signature: [0xa5b2f3a5 4B] [0x01 4B] [varies 4B] [0x02 4B] [qx qy qz qw]
 // Entity ID found by scanning forward for archetype 0xFE857360.
+//
+// Pass 1 (H-209, validated on 20 rounds / 12 matches): this is a false
+// pattern. "A5B2F3A5 01000000 f32" is the [hash][u32 1][f32] item of a P
+// packet (S&8) and "02000000 + quat" is the player D group with mask 2, whose
+// bit 1 is the aim quaternion of the entity of the SAME record (yaw matches
+// that entity's transform: median 0.01°), not of the recording player
+// (median 89.6°). The record's own entity ref precedes the pattern, while the
+// forward scan below picks the ref of the NEXT FC-UPDATE record, which need not
+// be the same entity. The
+// f32 of the item is not the pitch (correlation 0.005). Re-attributing
+// cameraFrames changes the meaning of the output and is left to the user.
 func ExtractCameraFrames(data []byte, tracks []*internalTrack) {
 	if len(data) < 100 {
 		return

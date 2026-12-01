@@ -11,8 +11,8 @@ Comprehensive Rainbow Six Siege `.rec` replay file analyzer. Extracts position t
 - **Yaw unwrapping** — continuous yaw without ±180° discontinuities
 
 ### Bone & Aim Data
-- **Head bone** (BMA: `02 00 70 88 98 58`) — head offset + aim quaternion (36-byte payload)
-- **Chest bone** (BMB: `00 2C 36 14 9B`) — chest offset + rotation quaternion
+- **"Head" bone** (BMA: `02 00 70 88 98 58`) — actually the **LeftFoot** list item (`0x58988870` = crc32("LeftFoot")), XYZ + quaternion (36-byte payload); JSON keys `hoX…hqW` kept
+- **"Chest" bone** (BMB: `00 2C 36 14 9B`) — actually the **RightFoot** list item (`0x9B14362C`); JSON keys `coX…cqW` kept (see `docs/BINARY_FORMAT.md`, H-205)
 - ~74% coverage of position updates, enables precise aim direction reconstruction
 
 ### Weapons & Ammo
@@ -23,7 +23,7 @@ Comprehensive Rainbow Six Siege `.rec` replay file analyzer. Extracts position t
 - **Session-variable ID resolver** — prefers `slotSecondaryWeapon` (canonical) over `slotMeleeWeapon` (session)
 
 ### Equipment Loadouts
-- **All 5 loadout slots decoded**: primary weapon, secondary weapon, **operator gadget** (auxHash `0x1DA32C08`), secondary gadget, reinforcement
+- **All 5 loadout slots decoded**: primary weapon, secondary weapon, **primary gadget** (auxHash `0x1DA32C08` = crc32("PrimaryGadget")), secondary gadget, reinforcement
 - **Y11 game-data dump integrated** — ~500 weapon/gadget hashes including all V2 instances, drone families, OSP grenades
 - All Y11 operator signature gadgets resolve: SHOCK WIRE (Bandit), KIBA BARRIER (Azami), KULAKOV (Tachanka), ERC-7 (Vigil), GLANCE SMART GLASSES (Warden), RTILA ELECTROCLAW (Kaid), BANSHEE (Melusi), WELCOME MAT (Frost), SIGNAL DISRUPTOR (Mute), VIPERSTRIKE MINE (Denari), RADAR (SolidSnake), RAM BU-GI AUTOBREACHER (Ram), and more
 - **Library loadouts** (`libraryLoadouts[]`) — top-level array with weapon entity refs, init capacities, hashes
@@ -235,11 +235,11 @@ See [docs/BINARY_FORMAT.md](docs/BINARY_FORMAT.md) for the full hash table, pack
 | `1F 07 EF C9` | Timer tick |
 | `22 D9 13 3C BA` | Kill event indicator |
 | `22 96 E2 29 7F` | DBNO marker (within ±256 bytes of kill in Y11S1+) |
-| `02 00 70 88 98 58` | Head bone magic (BMA) |
-| `00 2C 36 14 9B` | Chest bone magic (BMB) |
+| `02 00 70 88 98 58` | LeftFoot list item (BMA, ex "head bone") |
+| `00 2C 36 14 9B` | RightFoot list item (BMB, ex "chest bone") |
 | `5F 85 CC 85` | Weapon init block |
 | `0xa5b2f3a5` | Camera quaternion signature |
-| `61 78 8C 1D` | Operator gadget slot auxHash (`0x1DA32C08`) |
+| `61 78 8C 1D` | PrimaryGadget slot auxHash (`0x1DA32C08`) |
 
 ## Project Structure
 
@@ -294,7 +294,7 @@ r6-replay-tool/
 ### Done
 - [x] Position extraction (SPAWN + FC-UPDATE)
 - [x] Rotation/quaternion from 0x03xx packets
-- [x] Head + chest bone data (BMA/BMB)
+- [x] Bone data BMA/BMB (LeftFoot / RightFoot items, ex "head + chest")
 - [x] Ammo tracking (TLV hashes + slot decoder)
 - [x] Equipment loadout extraction with all 6 slots (primary/secondary weapon, melee, op gadget, sec gadget, reinforcement)
 - [x] Health property scanning + sub-property decoder
@@ -308,7 +308,7 @@ r6-replay-tool/
 - [x] Entity classification (drone/gadget/barricade/weapon/projectile)
 - [x] Weapon/gadget name database (~500 items from Y11 game-data dump)
 - [x] HouseY11 map ID
-- [x] Operator gadget slot decoding (auxHash `0x1DA32C08`)
+- [x] PrimaryGadget slot decoding (auxHash `0x1DA32C08`)
 - [x] Hit detection (kill→shot correlation)
 - [x] Trade kill detection
 - [x] Reinforcement positions
