@@ -21,7 +21,10 @@ func enrichAnalysis(output *FullOutput, reader *dissect.Reader) {
 	a.ShotDamages = computeShotDamages(a.Hits)
 	a.Trades = detectTrades(a, output.Header.Players)
 	a.Reinforcements = locateReinforcements(a, output.Header.Players)
-	a.SpectatorPeriods = buildSpectatorPeriods(a, output.Header.Players)
+	// spectatorPeriods is no longer produced: it assumed cameraFrames were the
+	// recording player's POV, which pass 1 disproved (H-209). The samples are
+	// per-player aim; see analysis.dataQuality.
+	a.SpectatorPeriods = nil
 	a.BombPlant = detectBombPlant(a, output.Header.Players)
 	a.BombSite = classifyBombSite(a, output.Header.Players)
 	a.Outcome = computeRoundOutcome(a, output.Header)
@@ -33,8 +36,8 @@ func enrichAnalysis(output *FullOutput, reader *dissect.Reader) {
 // ============================================================
 
 const (
-	hitWindowSecs    = 0.6 // shot-to-health-drop max latency (game tick + network jitter)
-	hitMinDamage     = 1.0 // minimum hp delta to count as a hit
+	hitWindowSecs = 0.6 // shot-to-health-drop max latency (game tick + network jitter)
+	hitMinDamage  = 1.0 // minimum hp delta to count as a hit
 )
 
 // detectHits identifies the killing/incapacitating shot for each kill+DBNO event.
@@ -55,7 +58,7 @@ func detectHits(a *analysis.RoundAnalysis, players []PlayerInfoHeader) []analysi
 
 	// Build per-shooter sorted shot list.
 	type shotEntry struct {
-		t    float32
+		t       float32
 		x, y, z float32
 	}
 	shotsByShooter := make(map[int][]shotEntry)
@@ -622,8 +625,8 @@ func resolveSessionWeaponIDs(a *analysis.RoundAnalysis, players []PlayerInfoHead
 	//   - maxCap: highest "Capacity" value (slot's full ammo pool)
 	//   - prevAvailable: previous "Available" reading to detect decreases
 	type slotData struct {
-		shots    int
-		maxCap   uint32
+		shots     int
+		maxCap    uint32
 		lastAvail uint32
 	}
 	perPlayer := make(map[int]map[uint32]*slotData)

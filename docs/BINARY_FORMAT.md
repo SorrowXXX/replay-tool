@@ -408,12 +408,11 @@ Payload (36 bytes after the hash, item type `0x00`, H-204):
 - World-space feet (list X=0, a=3) sit 0.36 m (median horizontal distance)
   from the root point and 0.11 m above it (n = 163 140 × 2); no item is ever at
   head height (~1.5 m). In the local frame, z median 0.11 m.
-- The analyzer's `hoX…hqW` / `coX…cqW` JSON fields equal the LeftFoot /
-  RightFoot items in 98.8 % of frames (pass-1 decoder, 1 round). **The JSON
-  keys are kept** for compatibility (decision D-1); a rename will be proposed
-  separately.
-- `headAimYaw` / `headAimPitch` (body quat × BMA quat) are therefore a foot
-  orientation, not an aim. The aim quaternion of a player is bit 1 of the
+- The analyzer's former `hoX…hqW` / `coX…cqW` JSON fields equal the LeftFoot /
+  RightFoot items in 98.8 % of frames (pass-1 decoder, 1 round). They are now
+  published as `lfoX…lfqW` / `rfoX…rfqW`.
+- `leftFootYaw` / `leftFootPitch` (formerly `headAimYaw` / `headAimPitch`,
+  body quat × BMA quat) are a foot orientation, not an aim. The aim quaternion of a player is bit 1 of the
   player D group (H-208).
 - Other named items: `0xB675F36C` LeftHand, `0x75F94D30` RightHand (type
   `0x07`, attached to another entity — weapon?).
@@ -594,8 +593,8 @@ Distributions verified across **402 kills** from **85 replays** spanning Y9S1, Y
 | `0xFB9DBF08` | f32 | `killRange` | **`HealthRatio` = Health / MaxHealth** — validated 852 / 854 (20 rounds / 12 matches). Not a range |
 | `0xA5F688E7` | u32 | `hitZone` | **`PlayerLifeState`** (probable): 0 ⇒ health > 0 (268 / 268), 2 / 3 / 4 around DBNO and deaths, same distribution for headshots and body shots. **Not a hit zone** |
 
-> The JSON field names `killDamage`, `killRange`, `hitZone` are unchanged; read
-> them with the pass-1 meanings above (decision D-3).
+> The JSON fields are now `previousHealthRatio`, `healthRatio` and
+> `playerLifeState` (formerly `killDamage`, `killRange`, `hitZone`).
 
 #### Sub-stream Duplicate Records (PR #4)
 
@@ -713,9 +712,11 @@ Entity ID: scan forward after quaternion for archetype `0xFE857360`, entity ref 
 > record** (yaw within 0.01° median of that entity's transform), not of the
 > recording player (median 89.6°, < 5° in 3.2 %); the forward scan may also
 > pick the ref of the next record. The f32 of the item is not the pitch
-> (correlation 0.005). `cameraFrames` / `recordingPlayer` are therefore not the
-> recorder's camera; re-attributing them changes the output and will be
-> proposed separately (decision D-1).
+> (correlation 0.005). `cameraFrames` are therefore per-player aim samples:
+> the analyzer now attributes each one to the entity of the record that
+> contains it (`entityRef`, `playerIndex`). Check on 2 rounds: yaw vs the
+> owner's track, median 0.0° / p90 4–7° (was 66–82° / 157°).
+> `spectatorPeriods` was built on the old assumption and has been removed.
 
 ## Game Actions
 
@@ -838,12 +839,11 @@ If only `0x0280` → grapple. If `{0x1FC0, 0x07C0}` → impact grenade.
    - `""` — unknown / no rate recorded
 3. Lets you separate Smoke gas / Lesion mines / bleeding from direct shots
 
-### Recover Recording Player POV
-1. Camera Pass 4 (`0xa5b2f3a5` signature) attributes all camera frames to the
-   player with the most position frames = the recording player
-2. `analysis.recordingPlayer` is the resolved player index
-3. `analysis.cameraFrames[]` gives exact look direction per tick — independent
-   of body rotation, so use it for FOV-accurate replay playback
+### Per-Player Aim
+1. `analysis.cameraFrames[]` holds aim samples attributed to the record entity
+   (`entityRef`, `playerIndex`), from D group bit 1 (H-208/H-209)
+2. They are NOT the recording player's camera; the recording player POV is
+   still undecoded
 
 ### Round Timeline (Elapsed from Tick Anchors)
 1. Timer ticks: pattern `1F 07 EF C9 04 [seconds u32 LE]` (countdown)

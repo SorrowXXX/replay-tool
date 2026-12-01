@@ -137,13 +137,13 @@ func ExtractBoneData(data []byte, tracks []*internalTrack) {
 			continue
 		}
 		f := &tracks[bestRef.trackIdx].Frames[bestRef.frameIdx]
-		f.HeadOffX = hoX
-		f.HeadOffY = hoY
-		f.HeadOffZ = hoZ
-		f.HeadQX = qx
-		f.HeadQY = qy
-		f.HeadQZ = qz
-		f.HeadQW = qw
+		f.LeftFootOffX = hoX
+		f.LeftFootOffY = hoY
+		f.LeftFootOffZ = hoZ
+		f.LeftFootQX = qx
+		f.LeftFootQY = qy
+		f.LeftFootQZ = qz
+		f.LeftFootQW = qw
 
 		// BMB must IMMEDIATELY follow BMA within [BMAstart+36, BMAstart+46].
 		chestSearchStart := i + 36
@@ -159,13 +159,13 @@ func ExtractBoneData(data []byte, tracks []*internalTrack) {
 			if !okB {
 				continue
 			}
-			f.ChestOffX = coX
-			f.ChestOffY = coY
-			f.ChestOffZ = coZ
-			f.ChestQX = cqx
-			f.ChestQY = cqy
-			f.ChestQZ = cqz
-			f.ChestQW = cqw
+			f.RightFootOffX = coX
+			f.RightFootOffY = coY
+			f.RightFootOffZ = coZ
+			f.RightFootQX = cqx
+			f.RightFootQY = cqy
+			f.RightFootQZ = cqz
+			f.RightFootQW = cqw
 			break
 		}
 
@@ -276,7 +276,7 @@ func findNearestFrame(refs []boneFrameRef, targetOff int64, tracks []*internalTr
 }
 
 // ComputeHeadWorldAim computes world-space head aim angles for every frame that
-// has both a head bone quaternion and a body orientation.
+// has both a LeftFoot quaternion (ex-"head", H-205) and a body orientation.
 //
 // head_world = body_quat × head_local_quat (Hamilton product, parent × child)
 //
@@ -286,7 +286,7 @@ func ComputeHeadWorldAim(tracks []*internalTrack) {
 	for _, tr := range tracks {
 		for i := range tr.Frames {
 			f := &tr.Frames[i]
-			if !isUnitQuat(f.HeadQX, f.HeadQY, f.HeadQZ, f.HeadQW) {
+			if !isUnitQuat(f.LeftFootQX, f.LeftFootQY, f.LeftFootQZ, f.LeftFootQW) {
 				continue
 			}
 			bx, by, bz, bw := f.Qx, f.Qy, f.Qz, f.Qw
@@ -298,9 +298,9 @@ func ComputeHeadWorldAim(tracks []*internalTrack) {
 				bx, by, bz, bw = quatFromYawPitch(f.YawDeg, f.PitchDeg)
 			}
 			// World-space head = body × head_local
-			hx, hy, hz, hw := multiplyQuat(bx, by, bz, bw, f.HeadQX, f.HeadQY, f.HeadQZ, f.HeadQW)
-			f.HeadAimYaw = calcYawFull(hx, hy, hz, hw)
-			f.HeadAimPitch = calcPitch(hx, hy, hz, hw)
+			hx, hy, hz, hw := multiplyQuat(bx, by, bz, bw, f.LeftFootQX, f.LeftFootQY, f.LeftFootQZ, f.LeftFootQW)
+			f.LeftFootYaw = calcYawFull(hx, hy, hz, hw)
+			f.LeftFootPitch = calcPitch(hx, hy, hz, hw)
 		}
 	}
 }

@@ -56,12 +56,12 @@ type ShotEvent struct {
 	X             float32 `json:"x"`
 	Y             float32 `json:"y"`
 	Z             float32 `json:"z"`
-	Yaw           float32 `json:"yaw"`           // degrees
-	Pitch         float32 `json:"pitch"`         // degrees
-	HeadQX        float32 `json:"hqX,omitempty"` // head bone quaternion X
-	HeadQY        float32 `json:"hqY,omitempty"` // head bone quaternion Y
-	HeadQZ        float32 `json:"hqZ,omitempty"` // head bone quaternion Z
-	HeadQW        float32 `json:"hqW,omitempty"` // head bone quaternion W
+	Yaw           float32 `json:"yaw"`            // degrees
+	Pitch         float32 `json:"pitch"`          // degrees
+	LeftFootQX    float32 `json:"lfqX,omitempty"` // LeftFoot quaternion X (H-205; was mislabelled "head")
+	LeftFootQY    float32 `json:"lfqY,omitempty"` // LeftFoot quaternion Y (H-205; was mislabelled "head")
+	LeftFootQZ    float32 `json:"lfqZ,omitempty"` // LeftFoot quaternion Z (H-205; was mislabelled "head")
+	LeftFootQW    float32 `json:"lfqW,omitempty"` // LeftFoot quaternion W (H-205; was mislabelled "head")
 	TimeInSeconds float64 `json:"timeInSeconds"`
 	Seq           int     `json:"seq"` // closest position seq
 }

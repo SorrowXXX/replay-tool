@@ -6,20 +6,15 @@ import (
 	"math"
 )
 
-// ExtractCameraFrames detects camera look-direction packets (Pass 4).
-// Signature: [0xa5b2f3a5 4B] [0x01 4B] [varies 4B] [0x02 4B] [qx qy qz qw]
-// Entity ID found by scanning forward for archetype 0xFE857360.
+// ExtractCameraFrames extracts per-entity AIM samples.
+// Signature: [0xa5b2f3a5][u32 1][f32][u32 2][qx qy qz qw].
 //
-// Pass 1 (H-209, validated on 20 rounds / 12 matches): this is a false
-// pattern. "A5B2F3A5 01000000 f32" is the [hash][u32 1][f32] item of a P
-// packet (S&8) and "02000000 + quat" is the player D group with mask 2, whose
-// bit 1 is the aim quaternion of the entity of the SAME record (yaw matches
-// that entity's transform: median 0.01°), not of the recording player
-// (median 89.6°). The record's own entity ref precedes the pattern, while the
-// forward scan below picks the ref of the NEXT FC-UPDATE record, which need not
-// be the same entity. The
-// f32 of the item is not the pitch (correlation 0.005). Re-attributing
-// cameraFrames changes the meaning of the output and is left to the user.
+// Pass 1 (H-209, validated on 20 rounds / 12 matches): "A5B2F3A5 01000000 f32"
+// is the [hash][u32 1][f32] item of a P packet (S&8) and "02000000 + quat" is
+// the player D group with mask 2, whose bit 1 is the aim quaternion of the
+// entity of the SAME record (yaw matches that entity's transform: median
+// 0.01 deg). The sample is attributed to the record that contains it; it is not
+// the recording player's camera. The f32 of the item is not the pitch.
 func ExtractCameraFrames(data []byte, tracks []*internalTrack) {
 	if len(data) < 100 {
 		return
@@ -50,16 +45,10 @@ func ExtractCameraFrames(data []byte, tracks []*internalTrack) {
 			continue
 		}
 
-		// Find entity ID by scanning forward for archetype 0xFE857360
-		var camEntityID uint32
-		for off := i + 16; off < i+120 && off+4 <= len(data); off++ {
-			if binary.LittleEndian.Uint32(data[off:off+4]) == 0xFE857360 {
-				eOff := off - 12
-				if eOff >= i+16 {
-					camEntityID = binary.LittleEndian.Uint32(data[eOff : eOff+4])
-				}
-				break
-			}
+		// The sample belongs to the record that contains it.
+		camEntityID, ok := recordEntityAt(data, i-16)
+		if !ok {
+			continue
 		}
 		if camEntityID == 0 {
 			continue
@@ -128,6 +117,28 @@ func FilterCameraFrames(tracks []*internalTrack) {
 		}
 		tr.Frames = tr.Frames[:n]
 	}
+}
+
+// recordEntityAt returns the entity ref of the replication record
+// ([ref u64][size u32][archetype 0xFE85736x][body]) that contains offset off.
+func recordEntityAt(data []byte, off int) (uint32, bool) {
+	lo := off - 65536
+	if lo < 12 {
+		lo = 12
+	}
+	for j := off - 4; j >= lo; j-- {
+		if j+4 > len(data) {
+			continue
+		}
+		if data[j+1] == 0x73 && data[j+2] == 0x85 && data[j+3] == 0xFE && data[j] >= 0x60 && data[j] <= 0x63 {
+			size := int(binary.LittleEndian.Uint32(data[j-4 : j]))
+			if off < j+size {
+				return binary.LittleEndian.Uint32(data[j-12 : j-8]), true
+			}
+			return 0, false
+		}
+	}
+	return 0, false
 }
 
 // ensure math is used

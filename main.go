@@ -359,6 +359,19 @@ func buildOutput(reader *dissect.Reader, rawData []byte, headerOnly bool) FullOu
 		}
 
 		output.Analysis = analysis.AnalyzeRoundWithLibraryPositions(rawData, players, libPositions, entityToPlayer)
+		output.Analysis.DataQuality = map[string]string{
+			"healthUpdates":                      "unreliable: hash 0x4171D3C3 never carries a player entity id (pass 1, 22 rounds); values are not player health and playerIndex is guessed. Real player health is property Health 0xC9762625 (not exposed yet)",
+			"reviveEvents":                       "unreliable: derived from healthUpdates",
+			"destructionEvents":                  "unverified: derived from hash 0x4171D3C3 on non-player entities",
+			"cameraFrames":                       "per-player aim samples (D group bit 1 of the record that contains them, H-209), not the recording player's camera",
+			"spectatorPeriods":                   "removed: relied on cameraFrames being the recording player's POV (H-209)",
+			"frames.lfo*/lfq*/rfo*/rfq*":         "LeftFoot / RightFoot items (H-205), formerly published as head (ho*/hq*) and chest (co*/cq*)",
+			"shots.lfq*":                         "LeftFoot orientation at the shot (formerly hq*, wrongly called head aim); use yaw/pitch for aim",
+			"frames.leftFootYaw/leftFootPitch":   "orientation of the LeftFoot item, formerly headAimYaw/headAimPitch; not an aim direction",
+			"binaryFeedback.healthRatio":         "Health/MaxHealth (hash 0xFB9DBF08, validated 852/854), formerly killRange",
+			"binaryFeedback.previousHealthRatio": "probable: health ratio before the hit (hash 0xC9527BDD), formerly killDamage",
+			"binaryFeedback.playerLifeState":     "probable: life-state enum (hash 0xA5F688E7), formerly hitZone; not related to the headshot",
+		}
 
 		// Populate operator swaps from the library's already-resolved MatchFeedback.
 		// reconcileOperatorSwaps() (called inside reader.Read()) handles all season paths:
@@ -579,6 +592,7 @@ func buildOutput(reader *dissect.Reader, rawData []byte, headerOnly bool) FullOu
 		for _, cf := range reader.CameraFrames {
 			output.Analysis.CameraFrames = append(output.Analysis.CameraFrames, analysis.LibraryCameraFrame{
 				PlayerIndex: cf.PlayerIndex,
+				EntityRef:   cf.EntityRef,
 				Qx:          cf.Qx,
 				Qy:          cf.Qy,
 				Qz:          cf.Qz,
@@ -607,10 +621,10 @@ func buildOutput(reader *dissect.Reader, rawData []byte, headerOnly bool) FullOu
 				Z:           se.Z,
 				Yaw:         se.Yaw,
 				Pitch:       se.Pitch,
-				HeadQX:      se.HeadQX,
-				HeadQY:      se.HeadQY,
-				HeadQZ:      se.HeadQZ,
-				HeadQW:      se.HeadQW,
+				LeftFootQX:  se.LeftFootQX,
+				LeftFootQY:  se.LeftFootQY,
+				LeftFootQZ:  se.LeftFootQZ,
+				LeftFootQW:  se.LeftFootQW,
 				TimeSecs:    elapsed,
 				Seq:         se.Seq,
 			})

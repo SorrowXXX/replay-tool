@@ -11,32 +11,32 @@ import (
 // PositionUpdate represents a position update for an entity.
 // PlayerIndex is resolved after reading; EntityRef is a stable network object identifier.
 type PositionUpdate struct {
-	PlayerIndex int     `json:"playerIndex"` // index into Header.Players, -1 if unknown
-	EntityRef   uint32  `json:"entityRef"`
-	X           float32 `json:"x"`
-	Y           float32 `json:"y"`
-	Z           float32 `json:"z"`
-	Yaw         float32 `json:"yaw,omitempty"`         // degrees, 0 = no rotation data
-	Pitch       float32 `json:"pitch,omitempty"`       // degrees, positive = looking up
-	HeadOffX    float32 `json:"hoX,omitempty"`         // head local offset X (lean)
-	HeadOffY    float32 `json:"hoY,omitempty"`         // head local offset Y (nod)
-	HeadOffZ    float32 `json:"hoZ,omitempty"`         // head local offset Z (stance)
-	HeadQX      float32 `json:"hqX,omitempty"`         // head bone quaternion X
-	HeadQY      float32 `json:"hqY,omitempty"`         // head bone quaternion Y
-	HeadQZ      float32 `json:"hqZ,omitempty"`         // head bone quaternion Z
-	HeadQW      float32 `json:"hqW,omitempty"`         // head bone quaternion W
-	ChestOffX   float32 `json:"coX,omitempty"`         // chest local offset X
-	ChestOffY   float32 `json:"coY,omitempty"`         // chest local offset Y
-	ChestOffZ   float32 `json:"coZ,omitempty"`         // chest local offset Z
-	ChestQX     float32 `json:"cqX,omitempty"`         // chest bone quaternion X
-	ChestQY     float32 `json:"cqY,omitempty"`         // chest bone quaternion Y
-	ChestQZ     float32 `json:"cqZ,omitempty"`         // chest bone quaternion Z
-	ChestQW     float32 `json:"cqW,omitempty"`         // chest bone quaternion W
-	Stance      string  `json:"stance,omitempty"`      // "standing", "crouching", "prone" (inferred from Z-height)
-	IsDroneView bool    `json:"isDroneView,omitempty"` // true if player is viewing through a drone
-	Seq         int     `json:"seq"`                   // sequence number within this round's position stream
-	BinOffset   int     `json:"binOffset,omitempty"`   // byte offset in decompressed stream (for temporal matching)
-	typeCode    uint16  // internal: FC-UPDATE type/flag field
+	PlayerIndex   int     `json:"playerIndex"` // index into Header.Players, -1 if unknown
+	EntityRef     uint32  `json:"entityRef"`
+	X             float32 `json:"x"`
+	Y             float32 `json:"y"`
+	Z             float32 `json:"z"`
+	Yaw           float32 `json:"yaw,omitempty"`         // degrees, 0 = no rotation data
+	Pitch         float32 `json:"pitch,omitempty"`       // degrees, positive = looking up
+	LeftFootOffX  float32 `json:"lfoX,omitempty"`        // LeftFoot local offset X (H-205; was mislabelled "head")
+	LeftFootOffY  float32 `json:"lfoY,omitempty"`        // LeftFoot local offset Y (H-205; was mislabelled "head")
+	LeftFootOffZ  float32 `json:"lfoZ,omitempty"`        // LeftFoot local offset Z (H-205; was mislabelled "head")
+	LeftFootQX    float32 `json:"lfqX,omitempty"`        // LeftFoot quaternion X (H-205; was mislabelled "head")
+	LeftFootQY    float32 `json:"lfqY,omitempty"`        // LeftFoot quaternion Y (H-205; was mislabelled "head")
+	LeftFootQZ    float32 `json:"lfqZ,omitempty"`        // LeftFoot quaternion Z (H-205; was mislabelled "head")
+	LeftFootQW    float32 `json:"lfqW,omitempty"`        // LeftFoot quaternion W (H-205; was mislabelled "head")
+	RightFootOffX float32 `json:"rfoX,omitempty"`        // RightFoot local offset X (H-205; was mislabelled "chest")
+	RightFootOffY float32 `json:"rfoY,omitempty"`        // RightFoot local offset Y (H-205; was mislabelled "chest")
+	RightFootOffZ float32 `json:"rfoZ,omitempty"`        // RightFoot local offset Z (H-205; was mislabelled "chest")
+	RightFootQX   float32 `json:"rfqX,omitempty"`        // RightFoot quaternion X (H-205; was mislabelled "chest")
+	RightFootQY   float32 `json:"rfqY,omitempty"`        // RightFoot quaternion Y (H-205; was mislabelled "chest")
+	RightFootQZ   float32 `json:"rfqZ,omitempty"`        // RightFoot quaternion Z (H-205; was mislabelled "chest")
+	RightFootQW   float32 `json:"rfqW,omitempty"`        // RightFoot quaternion W (H-205; was mislabelled "chest")
+	Stance        string  `json:"stance,omitempty"`      // "standing", "crouching", "prone" (inferred from Z-height)
+	IsDroneView   bool    `json:"isDroneView,omitempty"` // true if player is viewing through a drone
+	Seq           int     `json:"seq"`                   // sequence number within this round's position stream
+	BinOffset     int     `json:"binOffset,omitempty"`   // byte offset in decompressed stream (for temporal matching)
+	typeCode      uint16  // internal: FC-UPDATE type/flag field
 }
 
 // ScoreUpdate records a change in a player's cumulative score.
@@ -73,9 +73,11 @@ type HealthUpdate struct {
 	BinOffset   int     `json:"binOffset"`   // binary offset for temporal ordering
 }
 
-// CameraFrame represents a camera look-direction sample (from spectator/first-person POV).
+// CameraFrame is a per-player AIM sample (D group bit 1 of the record that
+// contains it, H-208/H-209). It is not the recording player's camera.
 type CameraFrame struct {
-	PlayerIndex int     `json:"playerIndex"` // which player's camera
+	PlayerIndex int     `json:"playerIndex"` // player owning the record (-1 if the entity is not a player)
+	EntityRef   uint32  `json:"entityRef"`   // entity ref of the record containing the sample
 	Qx          float32 `json:"qx"`          // quaternion X
 	Qy          float32 `json:"qy"`          // quaternion Y
 	Qz          float32 `json:"qz"`          // quaternion Z
@@ -231,9 +233,9 @@ func readMovement(r *Reader) error {
 		X:           x,
 		Y:           y,
 		Z:           z,
-		Seq:       len(r.PositionUpdates),
-		BinOffset: startOffset,
-		typeCode:  typeCode,
+		Seq:         len(r.PositionUpdates),
+		BinOffset:   startOffset,
+		typeCode:    typeCode,
 	}
 
 	// Check if this entity has a recent drone-view marker (0x0880)
@@ -722,7 +724,7 @@ func (r *Reader) fillMissingYaw() {
 }
 
 // extractBoneData scans a movement packet for bone magic A (02 00 70 88 98 58)
-// and bone magic B (00 2C 36 14 9B) to extract head and chest bone data.
+// and bone magic B (00 2C 36 14 9B) to extract the LeftFoot / RightFoot items (H-205; historically called head / chest).
 // Each bone provides a vec3 offset + quaternion rotation relative to the player.
 func (r *Reader) extractBoneData(startOffset int) {
 	if startOffset < 8 || len(r.PositionUpdates) == 0 {
@@ -744,7 +746,7 @@ func (r *Reader) extractBoneData(startOffset int) {
 
 	pu := &r.PositionUpdates[len(r.PositionUpdates)-1]
 
-	// Find first bone magic A (head bone)
+	// Find first bone magic A (LeftFoot item, H-205)
 	for i := payloadStart; i+6+36 < pktEnd; i++ {
 		if r.b[i] != bma[0] || r.b[i+1] != bma[1] || r.b[i+2] != bma[2] ||
 			r.b[i+3] != bma[3] || r.b[i+4] != bma[4] || r.b[i+5] != bma[5] {
@@ -777,15 +779,15 @@ func (r *Reader) extractBoneData(startOffset int) {
 			return
 		}
 
-		pu.HeadOffX = hx
-		pu.HeadOffY = hy
-		pu.HeadOffZ = hz
-		pu.HeadQX = qx
-		pu.HeadQY = qy
-		pu.HeadQZ = qz
-		pu.HeadQW = qw
+		pu.LeftFootOffX = hx
+		pu.LeftFootOffY = hy
+		pu.LeftFootOffZ = hz
+		pu.LeftFootQX = qx
+		pu.LeftFootQY = qy
+		pu.LeftFootQZ = qz
+		pu.LeftFootQW = qw
 
-		// Find bone magic B (chest bone) right after Section A
+		// Find bone magic B (RightFoot item, H-205) right after Section A
 		bmbStart := secAStart + 36
 		for j := bmbStart; j+5+36 < pktEnd && j < bmbStart+10; j++ {
 			if r.b[j] != bmb[0] || r.b[j+1] != bmb[1] || r.b[j+2] != bmb[2] ||
@@ -815,13 +817,13 @@ func (r *Reader) extractBoneData(startOffset int) {
 				break
 			}
 
-			pu.ChestOffX = cx
-			pu.ChestOffY = cy
-			pu.ChestOffZ = cz
-			pu.ChestQX = cqx
-			pu.ChestQY = cqy
-			pu.ChestQZ = cqz
-			pu.ChestQW = cqw
+			pu.RightFootOffX = cx
+			pu.RightFootOffY = cy
+			pu.RightFootOffZ = cz
+			pu.RightFootQX = cqx
+			pu.RightFootQY = cqy
+			pu.RightFootQZ = cqz
+			pu.RightFootQW = cqw
 			break
 		}
 		return
@@ -1997,7 +1999,7 @@ func (r *Reader) buildShotEvents(entityToPlayer map[uint32]int) {
 		}
 		playerPositions[pu.PlayerIndex] = append(playerPositions[pu.PlayerIndex], playerPos{
 			x: pu.X, y: pu.Y, z: pu.Z, yaw: pu.Yaw, pitch: pu.Pitch,
-			hqX: pu.HeadQX, hqY: pu.HeadQY, hqZ: pu.HeadQZ, hqW: pu.HeadQW,
+			hqX: pu.LeftFootQX, hqY: pu.LeftFootQY, hqZ: pu.LeftFootQZ, hqW: pu.LeftFootQW,
 			binOffset: pu.BinOffset, seq: pu.Seq,
 		})
 	}
@@ -2100,10 +2102,10 @@ func (r *Reader) buildShotEvents(entityToPlayer map[uint32]int) {
 					Z:             pos.z,
 					Yaw:           pos.yaw,
 					Pitch:         pos.pitch,
-					HeadQX:        pos.hqX,
-					HeadQY:        pos.hqY,
-					HeadQZ:        pos.hqZ,
-					HeadQW:        pos.hqW,
+					LeftFootQX:    pos.hqX,
+					LeftFootQY:    pos.hqY,
+					LeftFootQZ:    pos.hqZ,
+					LeftFootQW:    pos.hqW,
 					TimeInSeconds: au.TimeInSeconds,
 					Seq:           pos.seq,
 				})
@@ -2123,30 +2125,11 @@ func (r *Reader) scanCameraFrames(entityToPlayer map[uint32]int) {
 		return
 	}
 
-	// Find the player with the most position frames (the recorded POV)
-	entityFrameCount := make(map[uint32]int)
-	for i := range r.PositionUpdates {
-		pu := &r.PositionUpdates[i]
-		if pu.PlayerIndex >= 0 {
-			entityFrameCount[pu.EntityRef]++
-		}
-	}
-	bestEntity := uint32(0)
-	bestCount := 0
-	for ref, count := range entityFrameCount {
-		if ref>>24 >= 0xf0 && count > bestCount {
-			bestCount = count
-			bestEntity = ref
-		}
-	}
-	bestPlayer := -1
-	if bestEntity != 0 {
-		if pIdx, ok := entityToPlayer[bestEntity]; ok {
-			bestPlayer = pIdx
-		}
-	}
-
-	// Scan for camera signature: a5 b2 f3 a5
+	// Pass 1 (H-209, validated on 20 rounds / 12 matches): the pattern
+	// [A5B2F3A5][u32 1][f32][u32 2][quat] is the P-group item followed by the
+	// player D group with mask 2, whose bit 1 is the AIM quaternion of the entity
+	// of the record that contains it. Each sample is therefore attributed to that
+	// record's entity, not to a single "recording player".
 	sig := uint32(0xa5b2f3a5)
 	for i := 0; i+32 <= len(r.b); i++ {
 		v := binary.LittleEndian.Uint32(r.b[i : i+4])
@@ -2189,8 +2172,18 @@ func (r *Reader) scanCameraFrames(entityToPlayer map[uint32]int) {
 		// Yaw from quaternion
 		yawDeg := float32(2.0 * math.Atan2(float64(qz), float64(qw)) * 180 / math.Pi)
 
+		entityRef, ok := recordEntityAt(r.b, i)
+		if !ok {
+			continue
+		}
+		playerIdx := -1
+		if pIdx, found := entityToPlayer[entityRef]; found {
+			playerIdx = pIdx
+		}
+
 		r.CameraFrames = append(r.CameraFrames, CameraFrame{
-			PlayerIndex: bestPlayer,
+			PlayerIndex: playerIdx,
+			EntityRef:   entityRef,
 			Qx:          qx,
 			Qy:          qy,
 			Qz:          qz,
@@ -2201,7 +2194,31 @@ func (r *Reader) scanCameraFrames(entityToPlayer map[uint32]int) {
 		})
 	}
 
-	log.Debug().Int("pass4CameraFrames", len(r.CameraFrames)).Int("assignedPlayer", bestPlayer).Msg("camera_pass4")
+	log.Debug().Int("pass4CameraFrames", len(r.CameraFrames)).Msg("camera_pass4")
+}
+
+// recordEntityAt returns the entity ref of the replication record
+// ([ref u64][size u32][archetype 0xFE85736x][body]) that contains offset off.
+// Records are contiguous, so the nearest preceding archetype either owns off
+// or off lies outside the record stream.
+func recordEntityAt(b []byte, off int) (uint32, bool) {
+	lo := off - 65536
+	if lo < 12 {
+		lo = 12
+	}
+	for j := off - 4; j >= lo; j-- {
+		if j+4 > len(b) {
+			continue
+		}
+		if b[j+1] == 0x73 && b[j+2] == 0x85 && b[j+3] == 0xFE && b[j] >= 0x60 && b[j] <= 0x63 {
+			size := int(binary.LittleEndian.Uint32(b[j-4 : j]))
+			if off < j+size {
+				return binary.LittleEndian.Uint32(b[j-12 : j-8]), true
+			}
+			return 0, false
+		}
+	}
+	return 0, false
 }
 
 func abs(x int) int {
@@ -3002,20 +3019,20 @@ func (r *Reader) sanitizeFloats() {
 		clean(&pu.Z)
 		clean(&pu.Yaw)
 		clean(&pu.Pitch)
-		clean(&pu.HeadOffX)
-		clean(&pu.HeadOffY)
-		clean(&pu.HeadOffZ)
-		clean(&pu.HeadQX)
-		clean(&pu.HeadQY)
-		clean(&pu.HeadQZ)
-		clean(&pu.HeadQW)
-		clean(&pu.ChestOffX)
-		clean(&pu.ChestOffY)
-		clean(&pu.ChestOffZ)
-		clean(&pu.ChestQX)
-		clean(&pu.ChestQY)
-		clean(&pu.ChestQZ)
-		clean(&pu.ChestQW)
+		clean(&pu.LeftFootOffX)
+		clean(&pu.LeftFootOffY)
+		clean(&pu.LeftFootOffZ)
+		clean(&pu.LeftFootQX)
+		clean(&pu.LeftFootQY)
+		clean(&pu.LeftFootQZ)
+		clean(&pu.LeftFootQW)
+		clean(&pu.RightFootOffX)
+		clean(&pu.RightFootOffY)
+		clean(&pu.RightFootOffZ)
+		clean(&pu.RightFootQX)
+		clean(&pu.RightFootQY)
+		clean(&pu.RightFootQZ)
+		clean(&pu.RightFootQW)
 	}
 	for i := range r.ShotEvents {
 		se := &r.ShotEvents[i]
@@ -3024,10 +3041,10 @@ func (r *Reader) sanitizeFloats() {
 		clean(&se.Z)
 		clean(&se.Yaw)
 		clean(&se.Pitch)
-		clean(&se.HeadQX)
-		clean(&se.HeadQY)
-		clean(&se.HeadQZ)
-		clean(&se.HeadQW)
+		clean(&se.LeftFootQX)
+		clean(&se.LeftFootQY)
+		clean(&se.LeftFootQZ)
+		clean(&se.LeftFootQW)
 		cleanF64(&se.TimeInSeconds)
 	}
 	for i := range r.CameraFrames {

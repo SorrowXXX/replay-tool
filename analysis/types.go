@@ -5,6 +5,10 @@ package analysis
 
 // RoundAnalysis is the top-level output for a fully analyzed round.
 type RoundAnalysis struct {
+	// DataQuality flags output fields whose meaning is known to be wrong or
+	// unverified (key = JSON field name, value = explanation). See
+	// docs/BINARY_FORMAT.md and the reverse-engineering pass notes.
+	DataQuality map[string]string `json:"dataQuality,omitempty"`
 	// Player entities with full position/rotation history
 	Players []PlayerTrack `json:"players"`
 	// Non-player tracked entities (drones, cameras, gadgets, projectiles, barricades)
@@ -181,27 +185,27 @@ type PosFrame struct {
 	// Bone data, first item (BMA). Historically called "head": it is the
 	// LeftFoot list item (0x58988870 = crc32("LeftFoot"), H-205, validated on
 	// 22 rounds / 12 matches). JSON names kept for compatibility.
-	HeadOffX float32 `json:"hoX,omitempty"`
-	HeadOffY float32 `json:"hoY,omitempty"`
-	HeadOffZ float32 `json:"hoZ,omitempty"`
-	HeadQX   float32 `json:"hqX,omitempty"`
-	HeadQY   float32 `json:"hqY,omitempty"`
-	HeadQZ   float32 `json:"hqZ,omitempty"`
-	HeadQW   float32 `json:"hqW,omitempty"`
+	LeftFootOffX float32 `json:"lfoX,omitempty"`
+	LeftFootOffY float32 `json:"lfoY,omitempty"`
+	LeftFootOffZ float32 `json:"lfoZ,omitempty"`
+	LeftFootQX   float32 `json:"lfqX,omitempty"`
+	LeftFootQY   float32 `json:"lfqY,omitempty"`
+	LeftFootQZ   float32 `json:"lfqZ,omitempty"`
+	LeftFootQW   float32 `json:"lfqW,omitempty"`
 	// Bone data, second item (BMB). Historically called "chest": it is the
 	// RightFoot list item (0x9B14362C = crc32("RightFoot"), H-205).
-	ChestOffX float32 `json:"coX,omitempty"`
-	ChestOffY float32 `json:"coY,omitempty"`
-	ChestOffZ float32 `json:"coZ,omitempty"`
-	ChestQX   float32 `json:"cqX,omitempty"`
-	ChestQY   float32 `json:"cqY,omitempty"`
-	ChestQZ   float32 `json:"cqZ,omitempty"`
-	ChestQW   float32 `json:"cqW,omitempty"`
+	RightFootOffX float32 `json:"rfoX,omitempty"`
+	RightFootOffY float32 `json:"rfoY,omitempty"`
+	RightFootOffZ float32 `json:"rfoZ,omitempty"`
+	RightFootQX   float32 `json:"rfqX,omitempty"`
+	RightFootQY   float32 `json:"rfqY,omitempty"`
+	RightFootQZ   float32 `json:"rfqZ,omitempty"`
+	RightFootQW   float32 `json:"rfqW,omitempty"`
 	// "World-space head aim" (body_quat × BMA quat). Since BMA is the LeftFoot
 	// item (H-205), this is the LeftFoot orientation, not an aim direction. The
 	// real aim is the quaternion of the player D group, bit 1 (H-208).
-	HeadAimYaw   float32 `json:"headAimYaw,omitempty"`
-	HeadAimPitch float32 `json:"headAimPitch,omitempty"`
+	LeftFootYaw   float32 `json:"leftFootYaw,omitempty"`
+	LeftFootPitch float32 `json:"leftFootPitch,omitempty"`
 }
 
 // PlayerTrack is a player entity's full position history with metadata.
@@ -326,10 +330,10 @@ type ShotEvent struct {
 	Z           float32 `json:"z"`
 	YawDeg      float32 `json:"yawDeg"`
 	PitchDeg    float32 `json:"pitchDeg"`
-	HeadQX      float32 `json:"hqX,omitempty"`
-	HeadQY      float32 `json:"hqY,omitempty"`
-	HeadQZ      float32 `json:"hqZ,omitempty"`
-	HeadQW      float32 `json:"hqW,omitempty"`
+	LeftFootQX  float32 `json:"lfqX,omitempty"`
+	LeftFootQY  float32 `json:"lfqY,omitempty"`
+	LeftFootQZ  float32 `json:"lfqZ,omitempty"`
+	LeftFootQW  float32 `json:"lfqW,omitempty"`
 	TimeSecs    float64 `json:"timeSecs"`
 	Seq         int     `json:"seq"`
 }
@@ -401,10 +405,10 @@ type BinaryMatchEvent struct {
 	WeaponID     uint64 `json:"weaponId,omitempty"`     // hash 0x65DD6CF8 — session-variable ID of killing weapon
 	HeadshotByte uint8  `json:"headshotByte,omitempty"` // hash 0x4EA45BC3 — corroborating HS flag
 	// PR #5 — 4 new kill TLVs decoded from the sub-stream:
-	RoundTimeMs uint32  `json:"roundTimeMs,omitempty"` // hash 0x6C463718 — ms since round start
-	KillDamage  float32 `json:"killDamage,omitempty"`  // hash 0xC9527BDD — damage of killing bullet / max-health (0..1)
-	KillRange   float32 `json:"killRange,omitempty"`   // hash 0xFB9DBF08 — weapon-dependent range / falloff factor (0..1)
-	HitZone     uint32  `json:"hitZone,omitempty"`     // hash 0xA5F688E7 — body-part hit bucket (0/1/2/3/4)
+	RoundTimeMs         uint32  `json:"roundTimeMs,omitempty"`         // hash 0x6C463718 — ms since round start
+	PreviousHealthRatio float32 `json:"previousHealthRatio,omitempty"` // hash 0xC9527BDD = crc32("PreviousHealthRatio") — victim health ratio before the hit (probable, pass 1)
+	HealthRatio         float32 `json:"healthRatio,omitempty"`         // hash 0xFB9DBF08 = crc32("HealthRatio") — Health/MaxHealth (validated 852/854, pass 1)
+	PlayerLifeState     uint32  `json:"playerLifeState,omitempty"`     // hash 0xA5F688E7 = crc32("PlayerLifeState") — life-state enum, NOT a hit zone (probable, pass 1)
 	// PR #4 — TLVs merged from duplicate sub-stream kill records:
 	SubstreamFlag uint8  `json:"substreamFlag,omitempty"` // hash 0x2219EC10 — u8=1 marker, present on duplicate (sub-stream) records
 	ExtraEnumA    uint32 `json:"extraEnumA,omitempty"`    // hash 0xEDB81094 — observed 0..4
@@ -412,9 +416,12 @@ type BinaryMatchEvent struct {
 	ExtraEnumC    uint32 `json:"extraEnumC,omitempty"`    // hash 0xC470472F — observed 2..5
 }
 
-// LibraryCameraFrame is a camera look-direction sample from the dissect library.
+// LibraryCameraFrame is a per-player AIM sample (player D group bit 1 of the
+// record that contains it, H-208/H-209). Despite the historical name it is not
+// the recording player's camera.
 type LibraryCameraFrame struct {
 	PlayerIndex int     `json:"playerIndex"`
+	EntityRef   uint32  `json:"entityRef"`
 	Qx          float32 `json:"qx"`
 	Qy          float32 `json:"qy"`
 	Qz          float32 `json:"qz"`
@@ -433,10 +440,10 @@ type LibraryShotEntry struct {
 	Z           float32 `json:"z"`
 	Yaw         float32 `json:"yaw"`
 	Pitch       float32 `json:"pitch"`
-	HeadQX      float32 `json:"hqX,omitempty"`
-	HeadQY      float32 `json:"hqY,omitempty"`
-	HeadQZ      float32 `json:"hqZ,omitempty"`
-	HeadQW      float32 `json:"hqW,omitempty"`
+	LeftFootQX  float32 `json:"lfqX,omitempty"`
+	LeftFootQY  float32 `json:"lfqY,omitempty"`
+	LeftFootQZ  float32 `json:"lfqZ,omitempty"`
+	LeftFootQW  float32 `json:"lfqW,omitempty"`
 	TimeSecs    float64 `json:"timeSecs"`
 	Seq         int     `json:"seq"`
 }

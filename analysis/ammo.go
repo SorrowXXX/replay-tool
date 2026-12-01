@@ -321,7 +321,7 @@ func ReconstructShots(data []byte, ammoEvents []AmmoEvent, players []PlayerTrack
 			}
 			playerPositions[pt.PlayerIndex] = append(playerPositions[pt.PlayerIndex], posRef{
 				x: f.X, y: f.Y, z: f.Z, yaw: f.YawDeg, pitch: f.PitchDeg,
-				hqX: f.HeadQX, hqY: f.HeadQY, hqZ: f.HeadQZ, hqW: f.HeadQW,
+				hqX: f.LeftFootQX, hqY: f.LeftFootQY, hqZ: f.LeftFootQZ, hqW: f.LeftFootQW,
 				offset: f.Offset, seq: i, timeSecs: float64(f.TimeSecs),
 			})
 		}
@@ -383,8 +383,8 @@ func ReconstructShots(data []byte, ammoEvents []AmmoEvent, players []PlayerTrack
 				PlayerIndex: pIdx,
 				X:           pos.x, Y: pos.y, Z: pos.z,
 				YawDeg: pos.yaw, PitchDeg: pos.pitch,
-				HeadQX: pos.hqX, HeadQY: pos.hqY,
-				HeadQZ: pos.hqZ, HeadQW: pos.hqW,
+				LeftFootQX: pos.hqX, LeftFootQY: pos.hqY,
+				LeftFootQZ: pos.hqZ, LeftFootQW: pos.hqW,
 				TimeSecs: pos.timeSecs,
 				Seq:      pos.seq,
 			})

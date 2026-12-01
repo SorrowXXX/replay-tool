@@ -28,10 +28,10 @@ const (
 	kHashWeaponID     uint32 = 0x65DD6CF8 // u64 session-variable ID of killing weapon
 	kHashHeadshotByte uint32 = 0x4EA45BC3 // u8, corroborates byte-offset headshot detection
 	// PR #5 — 4 new kill TLVs:
-	kHashRoundTimeMs uint32 = 0x6C463718 // u32 ms since round start
-	kHashKillDamage  uint32 = 0xC9527BDD // f32 in [0,1] — damage of killing bullet / max-health
-	kHashKillRange   uint32 = 0xFB9DBF08 // f32 in [0,1] — weapon-dependent range / falloff factor
-	kHashHitZone     uint32 = 0xA5F688E7 // u32 enum 0/1/2/3/4 — body-part hit bucket
+	kHashRoundTimeMs         uint32 = 0x6C463718 // u32 ms since round start
+	kHashPreviousHealthRatio uint32 = 0xC9527BDD // f32 — PreviousHealthRatio (probable)
+	kHashHealthRatio         uint32 = 0xFB9DBF08 // f32 — HealthRatio = Health/MaxHealth (validated)
+	kHashPlayerLifeState     uint32 = 0xA5F688E7 // u32 — PlayerLifeState enum (probable; not hit zone)
 	// PR #4 — TLVs merged from duplicate sub-stream kill records:
 	kHashSubstreamFlag uint32 = 0x2219EC10 // u8=1 marker, present only on duplicate kill records
 	kHashExtraEnumA    uint32 = 0xEDB81094 // u32, observed values 0..4
@@ -119,25 +119,25 @@ func fillExtendedKillTLVs(data []byte, killOff, window int, ev *BinaryMatchEvent
 					have.rtm = true
 				}
 			}
-		case kHashKillDamage:
+		case kHashPreviousHealthRatio:
 			if !have.kd && typeByte == 0x04 && j+10 <= len(data) {
 				v := binary.LittleEndian.Uint32(data[j+6 : j+10])
 				if v > 0 {
-					ev.KillDamage = math.Float32frombits(v)
+					ev.PreviousHealthRatio = math.Float32frombits(v)
 					have.kd = true
 				}
 			}
-		case kHashKillRange:
+		case kHashHealthRatio:
 			if !have.kr && typeByte == 0x04 && j+10 <= len(data) {
 				v := binary.LittleEndian.Uint32(data[j+6 : j+10])
 				if v > 0 {
-					ev.KillRange = math.Float32frombits(v)
+					ev.HealthRatio = math.Float32frombits(v)
 					have.kr = true
 				}
 			}
-		case kHashHitZone:
+		case kHashPlayerLifeState:
 			if !have.hz && typeByte == 0x04 && j+10 <= len(data) {
-				ev.HitZone = binary.LittleEndian.Uint32(data[j+6 : j+10])
+				ev.PlayerLifeState = binary.LittleEndian.Uint32(data[j+6 : j+10])
 				have.hz = true
 			}
 		case kHashSubstreamFlag:

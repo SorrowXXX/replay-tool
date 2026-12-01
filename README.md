@@ -11,8 +11,8 @@ Comprehensive Rainbow Six Siege `.rec` replay file analyzer. Extracts position t
 - **Yaw unwrapping** — continuous yaw without ±180° discontinuities
 
 ### Bone & Aim Data
-- **"Head" bone** (BMA: `02 00 70 88 98 58`) — actually the **LeftFoot** list item (`0x58988870` = crc32("LeftFoot")), XYZ + quaternion (36-byte payload); JSON keys `hoX…hqW` kept
-- **"Chest" bone** (BMB: `00 2C 36 14 9B`) — actually the **RightFoot** list item (`0x9B14362C`); JSON keys `coX…cqW` kept (see `docs/BINARY_FORMAT.md`, H-205)
+- **LeftFoot item** (BMA: `02 00 70 88 98 58`, `0x58988870` = crc32("LeftFoot")) — XYZ + quaternion, JSON keys `lfoX…lfqW` (formerly `hoX…hqW`, wrongly called "head")
+- **RightFoot item** (BMB: `00 2C 36 14 9B`, `0x9B14362C`) — JSON keys `rfoX…rfqW` (formerly `coX…cqW`, "chest"); see `docs/BINARY_FORMAT.md`, H-205
 - ~74% coverage of position updates, enables precise aim direction reconstruction
 
 ### Weapons & Ammo
@@ -61,9 +61,8 @@ Comprehensive Rainbow Six Siege `.rec` replay file analyzer. Extracts position t
 - **FC-UPDATE flag fingerprinting** for projectile sub-types
 - **Transient entity filter** — drops single-frame entities with no spawn counter (visual stubs / particles)
 
-### Camera Frames
-- Per-entity camera detection
-- **Spectator POV periods** — recording-player camera target as contiguous time windows
+### Aim Samples (`cameraFrames`)
+- Per-player aim quaternion (D group bit 1 of the record that contains it), with `entityRef`. Not the recording player's camera (H-209)
 
 ### Timer & Game Events
 - Timer ticks + prep/action phase detection
@@ -75,7 +74,6 @@ Comprehensive Rainbow Six Siege `.rec` replay file analyzer. Extracts position t
 - **`hits[]`** — kill→shot correlation: every kill / DBNO mapped to the killer's last shot
 - **`trades[]`** — kills within a 5s trade window of teammate's death
 - **`reinforcements[]`** — wall reinforce events deduped + attributed to nearest defender XYZ (capped at game-rule max of 10)
-- **`spectatorPeriods[]`** — recording-player POV target with frame counts
 - **`bombPlant`** — planter index, time, XYZ
 - **`bombSite`** — floor + description from defender spawn metadata + Z-cluster center
 - **`outcome`** — winning team + role + win condition (KilledOpponents / DefusedBomb / DisabledDefuser / PlantDetonation / Time)
@@ -140,6 +138,14 @@ go run ./cmd/killdecode match-R01.rec
 
 ## Output Format
 
+> **Breaking changes (reverse-engineering pass 1).** Bone keys renamed
+> (`hoX…hqW` → `lfoX…lfqW`, `coX…cqW` → `rfoX…rfqW`, shots `hqX…` → `lfqX…`,
+> `headAimYaw/Pitch` → `leftFootYaw/Pitch`); kill fields renamed (`killRange` →
+> `healthRatio`, `killDamage` → `previousHealthRatio`, `hitZone` →
+> `playerLifeState`); `cameraFrames` re-attributed per player with `entityRef`;
+> `spectatorPeriods` removed. `analysis.dataQuality` lists the fields that are
+> known to be unreliable (notably `healthUpdates`).
+
 ```jsonc
 {
   "header": {
@@ -200,7 +206,6 @@ go run ./cmd/killdecode match-R01.rec
     "hits": [...],                  // kill→shot correlation
     "trades": [...],                // 5s trade-window kills
     "reinforcements": [...],        // deduped reinforce + deployer XYZ
-    "spectatorPeriods": [...],
     "bombPlant": { "planterIndex": 5, "timeSecs": 142, "x": ..., "y": ..., "z": ... },
     "bombSite": { "floor": "1F", "description": "1F Kitchen, 1F Cafeteria", "centerX": 58.9, ... },
     "outcome": { "winningTeam": 0, "winningRole": "Defense", "winCondition": "KilledOpponents", "attackersDead": 5, "defendersDead": 2 },
