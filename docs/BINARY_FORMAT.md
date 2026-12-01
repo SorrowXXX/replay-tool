@@ -22,8 +22,20 @@ listeners look for; the byte-exact layout is the file model below):
 > (H-xxx) refer to `re-work/hypotheses.md`, decisions (D-x) to
 > `re-work/decisions.md`. The byte-level coverage tool `cmd/coverage`
 > implements every grammar below.
+>
+> **Pass 2 (tag "pass 2").** Re-tested by an independent validator on **24
+> rounds from 12 matches**: the 8 sample rounds (04-27_20-11 R03, R08;
+> 04-29_14-17 R01, R05; 05-01_18-08 R05; 05-03_12-30 R03; 05-04_17-06 R02,
+> R06) and 16 rounds of 7 other matches (04-24_23-50 R01; 04-27_20-59 R02,
+> R04, R07, R11; 05-01_18-32 R02, R05; 05-03_18-12 R01, R04; 05-03_19-05
+> R01, R03, R06; 05-04_16-22 R02, R05; 05-04_16-49 R01, R03). The analyzer
+> JSON was never used as ground truth in pass 2 (it was wrong for 33 % of the
+> player ↔ entity pairs, H-220); the truths are the account id64 written in
+> the pawn records, the pawn freezing after a death, crawling during a DBNO,
+> the killfeed messages of the stream, `MatchDeaths`, the round timer, ammo
+> drops, `IsAiming` and the foot geometry. "24 rounds" below means this set.
 
-### File model: prelude + sections (pass 1, Y11S1)
+### File model: prelude + sections (pass 1, Y11S1; section names pass 2)
 
 The decompressed stream is **not** "header + records + tail": it is a prelude
 followed by a list of **sections** that read to the last byte of the file
@@ -51,21 +63,30 @@ entry    = [tick u32][len u32][flags u32 = 0][payload: len bytes]
   record-stream desync" was sections `0x35C4A4AC` / `0x1C78F6E3`.
 - Do not rely on section order (it varies); use the hash.
 
-| Section | Content | Grammar | Size (79 rounds) | Status (22 rounds / 12 matches) |
-|---------|---------|---------|-----------------:|--------|
-| `0xE3C4A520` | entity records (ex "records" region) | `[u16 n]` + n records (below) | 3 552 MB | framing validated (H-001); bodies H-200..H-212 |
-| `0xD354FE63` | per-entity state lists | H-307 | 494 MB | validated, 100 % of bytes |
-| `0x3D6AEEF5` | id-keyed event lists | H-311 | 143.5 MB | validated, 100 % of bytes |
-| `0x0BDD8FA9` | property operation stream (kills, score, ammo, health…) | H-301..H-306 | 52.7 MB | validated, 100 % of bytes |
-| `0x35C4A4AC` | per-account observation list | H-313 | 7.8 MB | probable (≈ 90 % read) |
-| `0x6F97875F` | `[u32 n][n × 82 B][u32]` (ids, 4 × 1.0, XYZ, quaternion) | H-314 | 4.8 MB | probable (99.99 %) |
-| `0xC1C2B926` | 59-byte located events `01 00` + XYZ + 1.0 + id64 + … | H-314 | 0.2 MB | probable (83 %) |
-| `0x832DE4EE` | `[u32 n][n × 57 B]`, cumulative list of account ids + refs | H-314 | 0.1 MB | probable (100 %) |
-| `0x1C78F6E3` | 3–7 bytes of state | H-314 | < 0.1 MB | probable |
-| `0xF43A4E01` | `[u32 n][n × (0x163EF7B1, u32 0x13, id64)][u32 0]` (some files) | H-314 | < 0.1 MB | probable (78 %) |
-| `0x67425EBE` | always empty | — | — | 22/22 |
+Section hashes are `crc32("<Name>Channel")` (H-110, validated on 24 rounds:
+11/11 exact CRC32, the same stem with 5 other suffixes matches 0/55; content
+consistent for Entity, HUD and Controller, probable for Sound and FX).
 
-#### Property operation stream — `0x0BDD8FA9` and its prelude block (validated, 22 rounds / 12 matches)
+| Section | Name | Content | Grammar | Size (79 rounds) | Status |
+|---------|------|---------|---------|-----------------:|--------|
+| `0xE3C4A520` | `EntityChannel` | entity records | `[u16 n]` + n records (below) | 3 552 MB | framing validated (H-001); bodies H-200..H-231 |
+| `0xD354FE63` | `SoundChannel` | per-entity state lists; list 0 = sound start, list 7 = sound end | H-307, H-330, H-331 | 494 MB | framing validated, 100 % of bytes; list 7 validated (pass 2) |
+| `0x3D6AEEF5` | `FXChannel` | effect instances (create / destroy / set parameter) | H-311, H-327..H-329 | 143.5 MB | framing validated, 100 %; list 7 structure and colours validated (pass 2) |
+| `0x0BDD8FA9` | `HUDChannel` | property operation stream of the HUD view models (kills, score, ammo, health…) | H-301..H-306 | 52.7 MB | validated, 100 % of bytes |
+| `0x35C4A4AC` | `ControllerChannel` | one element per account: pawn, observed entity | H-326 | 7.8 MB | validated (pass 2, 99.979 % of bytes) |
+| `0x6F97875F` | `DecalChannel` | `[u32 n][n × 82 B][u32]` (ids, 4 × 1.0, XYZ, quaternion) | H-314 | 4.8 MB | probable (99.99 %) |
+| `0xC1C2B926` | `MarkerChannel` | 59-byte located events `01 00` + XYZ + 1.0 + id64 + … | H-314 | 0.2 MB | probable (83 %) |
+| `0x832DE4EE` | `TimelineChannel` | `[u32 n][n × 57 B]`, cumulative list of account ids + refs | H-314 | 0.1 MB | probable (100 %) |
+| `0x1C78F6E3` | `WorldChannel` | 3–7 bytes of state | H-314 | < 0.1 MB | probable |
+| `0xF43A4E01` | `CameraEffectChannel` | `[u32 n][n × (0x163EF7B1, u32 0x13, id64)][u32 0]` (some files) | H-314 | < 0.1 MB | probable (78 %) |
+| `0x67425EBE` | `DeferredChannel` | always empty | — | — | 22/22 |
+
+Prelude (H-332, validated on 24 rounds): exactly one `FXChannel` block per
+round (21 × mask `0x3B`, 3 × `0xBB` = `0x3B` + bit 7, list 7 present); the
+"second block of the `0x3D6AEEF5` form" of pass 1 is this block. The
+`ControllerChannel` block (`f` = `0x39` / `0xF9`) reads with H-326 (24/24).
+
+#### `HUDChannel` `0x0BDD8FA9` — property operation stream and its prelude block (validated, 22 rounds / 12 matches)
 
 ```
 payload = [u8 K = 4]  K × channel                      (H-301: 13 901 877 / 13 901 877 bytes read)
@@ -101,8 +122,24 @@ lot     = 18 [ref8 root] [u32 class] [u32 n]  + n ops  channel 1: class 0x793665
   designated object (82 % class-consistent vs 10 % for the best control).
 - The pass-0 "TLV" patterns (`22 hash len val`, ammo blocks, scoreboard,
   timer…) are special cases of these ops.
+- Objects are HUD **view models** (pass 2, H-111, probable): the class
+  (`hash2`, lot class) is `crc32("<Name>ViewModel")`, e.g. `MatchViewModel`
+  `0x09E48417` (lot channel 0), `HudTickerViewModel` `0x79366538` (lot channel
+  1), `PlayerViewModel` `0x97E85927`, `PlayerLifeViewModel` `0x3FC6980C`,
+  `PlayerStatsViewModel` `0xA191A518`, `WeaponAmmoViewModel` `0x0BE199AF`,
+  `MatchTimerViewModel` `0x210073FA`, `HudTickerItemViewModel` `0x47699D2B`
+  (one killfeed message). 56 classes named; 6 of them carry a property whose
+  meaning is validated (PlayerLife, Player, PlayerStats, MatchTimer,
+  HudTickerItem, WeaponAmmo). A reference property is usually named
+  `<X>VM` and points to `<X>ViewModel` (H-112, probable: 29/33 edges share a
+  word with the target class, 7 % for permuted targets).
+- The game **re-writes the messages already in the killfeed list** each time
+  a new message is created (pass 2, H-324, validated: 93/93 re-writes fall on
+  the creation tick of another message, 0/93 at +250 ticks). A message object
+  seen again is never a new kill. The re-written message carries `Duration`
+  `0x7F29E296` / `StartAnimation` `0xF32D7DF5` (the pass-0 "DBNO marker").
 
-#### `0xD354FE63` (validated framing, 22 rounds / 12 matches)
+#### `SoundChannel` `0xD354FE63` (validated framing, 22 rounds / 12 matches)
 
 ```
 payload = [u16 mask] ; for each set bit i (increasing): [u16 n] n × record_i
@@ -119,7 +156,25 @@ owner ref, `+28` / `+32` f32 X / Y of the owner (median 0.27 m from the owner's
 ground-truth position, 92.5 % < 1 m; another player: 18.3 m; 20 rounds / 12
 matches).
 
-#### `0x3D6AEEF5` (validated framing, 22 rounds / 12 matches)
+Pass 2:
+
+- **List 7 = end of a sound** (H-330, validated on 24 rounds): `[ref8][u16
+  a][u16 seq]` closes the list-0 record with the same key (owner ref `+0`,
+  `a` `+36`, `seq` `+38`) opened earlier: 375 500 / 375 500 (control seq + 1:
+  13 %). A few list-0 records stay open at the end of the round.
+- **List 0 = start of a sound** (H-331, probable):
+
+```
++0 ref emitter | +8 u32 0 | +12 sound asset id A | +20 A' | +28 X | +32 Y | +36 u16 a | +38 u16 seq
++40 ref carrier | +48 u32 category | +52 u32 (3 ⇔ A ≠ A': 376 230 / 376 230) | extensions (2 %)
+```
+
+  Categories (probable, 24 rounds): 4 = player body / footstep noises
+  (carrier = pawn 98.8 %), 1 = scenery objects hit by bullets (a shot within
+  ±5 ticks 63 %, 13 % at +300 ticks), 10 = scenery impacts, 0 = projectiles,
+  11, 9, 12, 14 rare.
+
+#### `FXChannel` `0x3D6AEEF5` (validated framing, 22 rounds / 12 matches)
 
 ```
 payload = [u8 mask] ; bits read in the order 0, 2, 3, 4, 5, 1, 6, 7: [u32 n] n × record
@@ -128,15 +183,54 @@ sizes: bit0 36, bit2 12, bit3 12, bit4 24, bit5 24, bit1 7,
 ```
 
 81 491 458 / 81 491 458 bytes read (H-311). The pass-0 "41-byte fixed record"
-is kind 3 of bit 7. Meaning (H-312) is weak: id-keyed effect / event
-messages (`0x77EC438C`, `0x66B0F313`); not used.
+is kind 3 of bit 7.
 
-#### `0x35C4A4AC` (probable, H-313, 22 rounds / 12 matches)
+List 7 is the life cycle of **effect instances** (pass 2, H-327, structure
+validated on 24 rounds; meaning "render effect" not tested):
 
-`[u8 n]` + n × (`[id64 account][u8 f][u8 g][u8 0xFF]` + 1 byte if `f&0x40` +
-ref8 if `f&0x80` + 2 × f32 if `g&0x08`). n = 9 (the other players) in 91 % of
-entries; 90 % of the bytes read. The `f&0x80` ref is an entity observed by the
-player (drone, gadget, unknown objects).
+```
+kind 1 (34 B) [01][u32 instance][u64 asset][ref8 r1][ref8 r2][u32][u8]                 create (r1/r2 = carrier)
+kind 2 (6 B)  [02][u32 instance][u8 code 4/5]                                          destroy
+kind 3 (41 B) [03][u32 instance][hash op][u32 type][u32 h13][u64 target][16 B value]   set a parameter on a target
+```
+
+- Every destroy hits a live instance (937/937, code 4 or 5); every kind 3
+  hits a created instance or one of the prelude block (1 658 632 / 1 658 632).
+- Values (H-328, validated): `0x66B0F313` type 2 is a fixed RGBA8 colour, red
+  (222, 19, 19, 255)/255 or purple (132, 19, 165, 255)/255 (100 %);
+  `0x77EC438C` type 2 is that colour × an intensity k in ]0, 1] that pulses per
+  target (209 185 / 209 263). Proposed meaning: pulsed highlight; the colour
+  depends on the instance, not on the target's team. Not related to shots or
+  damage.
+- `0x77EC438C` types 0 / 1 (H-329, probable): `[u32 k ≤ 6][3 × f32]` (type 0)
+  or `[vec3][0]` (type 1); meaning of k unknown.
+- `h13` values share their low 16 bits (`…4F70`): not name CRCs (H-117).
+
+#### `ControllerChannel` `0x35C4A4AC` (pass 2, H-326, validated on 24 rounds)
+
+```
+entry   = [u8 n] n × element
+element = [id64 account][u8 f][u8 g]
+          + [u8 h]                       if f&0x20
+          + 2 bytes                      if f&0x18   (bits 0x10 and 0x08 always together)
+          + 1 byte                       if f&0x40
+          + ref8 observed entity         if f&0x80
+          + 2 × f32                      if g&0x08
+          + ref8 pawn (player entity)    if g&0x02
+          + 8 bytes                      if g&0x04
+          + [u32][id64 account][u8]      if g&0x10
+```
+
+- 2 292 766 / 2 293 249 bytes (99.979 %), 21 257 / 21 260 entries, prelude
+  block 24/24 (the pass-1 grammar H-313 always read `h`: 94.2 % of the
+  entries).
+- `id64` is the **account id64** = the header player id = property
+  `0xC845D4EE` of the player's `PlayerViewModel` (H-220, validated).
+- The `g&0x02` ref is the player's **pawn** (240/243 against the pawn of the
+  account; it is how the analyzer maps players to entities since pass 2).
+- `f&0x80`: entity observed by this player (drone, gadget…), probable.
+  Elements without `f&0x20` appear when the recording player is dead and during
+  the reset (spectator entries, probable).
 
 ### Property Hash Naming
 
@@ -157,6 +251,93 @@ hash, 0 for camelCase, `m_`, snake_case or `Class::Field` variants). The full
 table of named hashes is at the end of this document. `crc32("PrimaryWeapon")`
 = `0xC2CFDC64` is the right slot value (H-101).
 
+## Players, life and deaths (pass 2)
+
+### Player ↔ pawn entity (H-220, validated on 24 rounds)
+
+```
+PlayerViewModel object (HUDChannel):  ReplayUserName 0xDC9B9407 = name,  0xC845D4EE = account id64 (u64)
+header player id                      = that account id64
+ControllerChannel element [id64][f][g]…  with g&0x02  →  ref8 = pawn (EntityChannel entity, SPAWN size 494)
+```
+
+- 236 names, 236 distinct pawns; the account id64 written in the pawn's own
+  records (group M&0x04, H-231) equals the id64 of the name for 234/234
+  (control, names permuted: 0/234); the pawn is frozen after the death 167/171
+  (control 80/171).
+- The pre-pass-2 analyzer was wrong for 78/236 players (33 %): its fallback by
+  init-block order (wrong 45/78 times) and its spawn-position swap (broke 5
+  correct pairs). The analyzer now uses this rule; the old path is a last
+  resort reported in `analysis.dataQuality["players.entityId"]`.
+
+### PlayerLifeViewModel: health and life state (H-320, H-321 validated; H-322, H-325 probable)
+
+```
+PlayerViewModel  --PlayerLifeVM 0xC4DC5441-->   PlayerLifeViewModel 0x3FC6980C  (one per player)
+                 --PlayerStatsVM 0x389B21EB-->  PlayerStatsViewModel 0xA191A518 (MatchScore, MatchKills, MatchDeaths)
+PlayerLifeViewModel: Health 0xC9762625 (u32), MaxHealth 0x72A64911 (u32), PlayerLifeState 0xA5F688E7 (u32),
+                     HealthRatio 0xFB9DBF08 (f32), 0xDAD23F01 = MaxHealth + 20, ExtraHealthRatio 0x7BCFAD80,
+                     DBNOProgress 0xF9995E72, 0xD961FC99 (= 1, "hit"), 0x38DF5F91 (bool, unknown)
+```
+
+- H-320 (validated): 236/236 players have a life object and a stats object,
+  all distinct. `ReplayUserName` can differ from the killfeed / header name
+  (1 case in 24 rounds); the analyzer matches by account id64 first.
+- `PlayerLifeState` (H-321, validated): 0 alive (Health ≥ 27: 142/142),
+  1 overheal (Health > MaxHealth: 7/7), 2 wounded (Health ≤ 20: 129/129; also
+  the transient state of the reset and of a finish-off), 3 DBNO (the pawn
+  crawls at 0.06–0.39 m/s vs 1.4–2.4 m/s before: 10/10), 4 dead (H-323).
+  Sequences: 3 → 4 (29), 3 → 2 → 4 (9, the 4 within ≤ 15 ticks for 8),
+  3 → 2 revive (2); one revive with Health = 0 is unexplained. Control
+  (permuted life object): 87 % / 14 % / 33 %.
+- H-322 (probable): the prelude carries the end state of the previous round;
+  a reset happens 1.7–6.1 s (median 2.6 s) before the action start, explicit
+  for the players whose state differs. At the first action tick PLS = 0 and
+  Health = MaxHealth for 236/236 players. The analyzer's health series starts
+  there.
+- H-325 (probable): `0xDAD23F01` = MaxHealth + 20 (87/87),
+  `ExtraHealthRatio` = (Health − MaxHealth) / MaxHealth (100/100),
+  `0xD961FC99` = 1 written at 284/500 health drops (4/500 at +50 ticks, 0/129
+  rises), `DBNOProgress` non-decreasing during a DBNO (12/12).
+
+### Death time (H-323, validated on 24 rounds)
+
+The death tick is the transition `PlayerLifeState → 4`:
+
+- first killfeed message of the victim (`VictimName`, channel 1) within
+  ±10 ticks: 171/173 (±1 s: 173/173; median 0, p10 −9, p90 +8);
+- `MatchDeaths` + 1 within ±10 ticks: 173/174; number of transitions to 4 =
+  number of `MatchDeaths` + 1 for 236/236 players;
+- player block word `+0x004` 0 → 1 within −8…+1 tick: 172/172;
+- pawn frozen after it 168/172 (control 15 s earlier: 8/168).
+
+`Health` = 0 is written for only 79/174 deaths (45 %): this is why dating
+deaths with `Health` failed in pass 1 (59 %). ±10 ticks ≈ ±40 ms (≈ 240–250
+ticks per second).
+
+### DBNO in the analyzer (H-324, validated) — fixed in pass 2
+
+Before pass 2, the analyzer turned a kill into a DBNO when it met a killfeed
+message flagged with `Duration` / `StartAnimation` (branch `isFinishOff` of
+`dissect/feedback.go`; 74 "converted kill to DBNO" and 11 "synthesized DBNO"
+in 16 logs). That flag marks a message **re-written** by the game (see
+HUDChannel), so 67/80 published DBNOs fell on the death time (pawn frozen just
+after 65/66), 42/80 kills took the time of another message, and 28/41 real
+DBNOs (PLS → 3) were missing. The conversion is removed: a re-written message
+is dropped when its victim already has a kill. Real DBNOs come from
+`PlayerLifeState → 3` (probable).
+
+### Rejected in pass 2
+
+- **H-221 as stated** (the player block word `+0x004` dates the first event,
+  DBNO or death): it dates the **death**. After a DBNO, only 5/38 transitions
+  fall within ±10 ticks of PLS → 3 (median +64 ticks, max +3 102); 38/38 fall
+  on the death. Survivors stay at 0 (59/59), never 1 → 0.
+- **H-222** (the pawn records do not separate DBNO and death): the pawn crawls
+  during a real DBNO (10/10) and `+0x004` changes at the death that follows a
+  DBNO (38/38). Both statements came from the analyzer's DBNOs, which were
+  deaths (H-324).
+
 ## Entity records (section `0xE3C4A520`)
 
 ```
@@ -174,12 +355,13 @@ players have no class).
 ### FC-UPDATE body (H-200, probable: 95.0 % of the bytes framed to the last byte, 22 rounds / 12 matches)
 
 ```
-body = [M u8]                    group mask; bits 0x01..0x04 rare (< 0.1 %)
+body = [M u8]                    group mask; bits 0x01..0x02 rare (< 0.1 %)
        [M&0x80 ? transform]
-       [M&0x40 ? P packet | polyline [u32 n] n × (XYZ f32, f32)]
+       [M&0x40 ? P packet | polyline [u32 n] n × (XYZ f32, f32) | drone long form (class 0x16F69084)]
        [M&0x20 ? lists L (classes 494 and 266) | P packet (other classes)]
        [M&0x10 ? P packet]
-       [M&0x08 ? D properties (player form or class-266 form)]
+       [M&0x08 ? D properties (player form or weapon form)]
+       [M&0x04 ? pawn group (players only, pass 2, H-231)]
 ```
 
 The pass-0 "u16 type code" is **M plus the first byte of the first group**
@@ -216,7 +398,18 @@ payload (H-204, probable — 100 % conforming, but the ref targets are unknown):
 
 The pass-0 "bone count 6/7/8" is nL. Item hashes named by exact CRC32:
 `0x58988870` LeftFoot, `0x9B14362C` RightFoot, `0xB675F36C` LeftHand,
-`0x75F94D30` RightHand (see "Bone Data").
+`0x75F94D30` RightHand (see "Bone Data"), and (pass 2, H-115, validated on
+8 rounds / 8 matches) `0xB95094E1` LeftToeBase, `0x42BE0FCB` RightToeBase:
+type `0x00` items whose position is 0.148 m (constant bone length, p10 = p90)
+from the foot of the same side (99.3 %; other side: median 0.64 m) and lower
+than it (99.5 %). Mixamo naming.
+
+**Item refs** (pass 2, H-227, validated on 24 rounds): the ref8 of an item
+`0x03` / `0x07` / `0x0B` is always the **parent field** (`+0x29`) of a SPAWN:
+6 619 228 / 6 619 228 (control ref + 1: 0.07 %). Either the parent of the
+carrier's own SPAWN (pawn: 4 593 428), or the parent of another entity, which
+is then unique (1 399 001 for pawns; hands → weapon `0xF8017953` or entity
+`0x24A9CE56`, i.e. the object held, probable).
 
 **P packet** (H-206, probable, 22 rounds / 12 matches):
 
@@ -232,6 +425,35 @@ matches): `+0x140` f32 horizontal speed (m/s; ratio to ground truth median
 1.04), `+0x034` (copied at `+0x144`) movement direction, `+0x030` target
 speed. Offsets are counted after the block hash.
 
+Pass 2:
+
+- `S&2` (H-231, probable): `[u8 n]` n × (u32 value, u32 category), read
+  **before** the `S&4` block; category `0x039758B9` appears at the death
+  (animation tags, probable). `S&0x10` and `S&0x01` are not decoded.
+- Player block words (24 rounds; offsets after the block hash):
+
+| Word | Meaning | Status |
+|------|---------|--------|
+| `+0x004` | 0 → 1 at the **death** (PLS → 4 within −8…+1 tick: 172/172; survivors 0: 59/59; never 1 → 0) | validated (H-221 corrected) |
+| `+0x064` → 6, `+0x0AC` 0 → 2, `+0x0B4` → 5, `+0x254` f32 1.0 → 0.0 | change at the death (172, 146, 144, 146 / 172) | probable |
+| `+0x03C` | last hit zone: ∈ {1, 17} ⇔ headshot 133/133 (rule found afterwards on the same data) | probable (H-223) |
+| `+0x128` | = 5 ⇒ headshot 42/43 | probable (H-223) |
+| `+0x150`, `+0x10C`, `+0x154` | ADS: `IsAiming` = 1 ⇒ `+0x150` = 1 91.6 %, = 0 ⇒ 2 87.1 % | probable (H-224) |
+| `+0x0B0`, `+0x0FC` | lean (−90 / 0 / 90) and its flag; no ground truth | probable (H-224) |
+| `+0x198` | yaw angular speed, opposite sign (corr. −0.596, n = 240 194) | probable (H-225) |
+| `+0x0BC` | ≠ 0 only for Blackbeard, Blitz, Clash (shield) | probable (H-226) |
+| `+0x050`, `+0x088`, `+0x298`, `+0x29C` | ≠ 0 only for Blackbeard, Blitz, Buck, IQ, Nomad | probable (H-226) |
+| `+0x0A4`, `+0x0A8`, `+0x220`, `+0x230` | ≠ 0 only in attack (28 operators) | probable (H-226) |
+| `+0x078` | object in hand (1, 2, 3, 4, 9, 0xB) | probable (H-226) |
+| `+0x08C`, `+0x098`, `+0x0CC` | name hashes `Undefined`, `Started`, `Finished` `0x5F39C96A`, `Intro`, `Outro` `0xD39CCF1A` | names probable (H-116); **not a round state**: `+0x098` cycles Undefined → Started → Finished → Undefined in ≈ 5 s mid-round (63 changes) |
+
+- Weapon block `0xAA075363` (H-228, probable, strong): `+0x00` = 0x10 and
+  `+0x14` = 0x30 (100 %); `+0x04` = weapon state (0 idle, 4 ↔ 5 at each shot,
+  3 after a burst, `0x23` → 1 → 2 reload probable); `+0x08` f32 = duration of
+  the state (in 4/5: interval between shots, 220–1 016 rounds/min). Shots
+  (transitions to 4/5) 8 555 vs 8 601 `TotalAmmo` drops; a drop with a shot
+  within ±20 ticks 98.3 % both ways (control +300 ticks: 34 %).
+
 **D properties, player** (H-208, probable; bit 1 validated, 22 rounds / 12 matches):
 
 ```
@@ -241,8 +463,39 @@ bit 3, 4, 7, 8: 4 ; bit 5: 8 ; bit 6: 19 ; bit 10: 24 ; bit 15, 16: 1
 bit 19: [u32 n] n × (0xDB16A235, f32) ; bit 20: 8 (0xA644FE30 + f32)
 ```
 
-**D properties, class 266** (H-212, probable): `[u8 n]` n × `[u8 tag][value]`,
-tag 0x02 / 0x03 → 2 bytes, 0x04 → 6 bytes (tags 0x06, 0x0A not decoded).
+**D properties, weapons** (H-212, probable; class read from the last hash of
+the SPAWN class chain, `0xF8017953`, sizes 266 and 262): `[u8 n]` n ×
+`[u8 tag][value]`, tag 0x02 / 0x03 → 2 bytes, 0x04 → 6 bytes, and (pass 2,
+H-229, probable) 0x06 → 46 bytes, 0x0A → 14, 0x09 → 10:
+
+```
+0x06 (46): u16, origin XYZ f32, f32 1.0, unit direction f32 × 3, f32 0, f32 range, f32, u32   shot trace
+0x0A (14): u16, u32, f32 (≈ 9.37), f32
+0x09 (10): u16, ref8 F0
+```
+
+231 712 / 234 726 records read exactly (98.7 %, 91.0 % without the new tags).
+Trace origin 1.28 m (median) from the nearest pawn (random pawn: 14.65 m);
+direction norm 1.0000. Sent far more often than shots (121 k traces for
+≈ 10 k shots). A prefix of 4 × id64 after tag 0x02 (1.5 %) is not decoded.
+
+**Drones** (class `0x16F69084`, SPAWN 154; pass 2, H-230, validated on 24
+rounds): long form of the 0x40 group, 120 bytes:
+
+```
+[ref8 = own entity][u8 0][f32 60.0][01 00 01][8 × id64 (40 bits)][15 × 0][XYZ f32][13 × 0]
+```
+
+27 185 / 27 291 conforming (99.6 %); XYZ within 0.5 m of the transform
+position 27 259 / 27 271. The 8 id64 are **not** player accounts (0/218 328).
+The same 80 bytes follow `01 00 80 00` in the transform attachment list.
+Short forms (16, 17, 27, 35 bytes) are not decoded.
+
+**Pawn group M&0x04** (pass 2, H-231, probable): `[u8 mask]` then bit0 u8
+(0–4), bit1 u8, bit3 u32 (= 4), bit2 account id64, bit4 u8, in that order, at
+the end of the record. Forms `0x0F` (15 B) and `0x07` (11 B) when the pawn is
+created, `0x10` (`10 00`) 0–9 ticks after the death marker. The id64 is the
+account of the pawn's player 234/241.
 
 ### SPAWN body (H-210, validated: 8 613 / 8 613, 22 rounds / 12 matches)
 
@@ -545,7 +798,13 @@ Countdown timer (seconds remaining). Prep phase: counts down ~44s. Action phase:
 +M+57      Headshot flag (0 or 1)
 ```
 
-**DBNO marker**: `22 96 E2 29 7F` — appears within ±256 bytes of a kill indicator when the kill was a finish (DBNO → confirm). Window was widened from 70 to 256 bytes for Y11S1+ which inserts additional TLV fields between markers.
+**"DBNO marker"** `22 96 E2 29 7F` = op `0x22` of `Duration` `0x7F29E296`.
+**It is not a DBNO marker** (pass 2, H-324, validated on 24 rounds): it is
+carried by a killfeed message the game re-writes when another message is
+created. `analysis.binaryFeedback` still emits a `dbno` event when it is within
+±256 bytes of a kill (flagged unreliable in `dataQuality`); the dissect
+library no longer converts kills into DBNOs. Real DBNOs: `PlayerLifeState → 3`
+of the victim's `PlayerLifeViewModel` (see "Players, life and deaths").
 
 ### Kill TLV Hashes
 
@@ -588,7 +847,7 @@ Distributions verified across **402 kills** from **85 replays** spanning Y9S1, Y
 
 | Hash | Type | Field | Meaning |
 |------|------|-------|---------|
-| `0x6C463718` | u32 | `roundTimeMs` | ms since round start |
+| `0x6C463718` | u32 | `roundTimeMs` | **`TimerInMilliseconds`, a countdown** in ms (−1 000 ms per second 4 004 / 4 025, pass 2, H-113), not "ms since round start" |
 | `0xC9527BDD` | f32 | `killDamage` | **`PreviousHealthRatio`** — the `HealthRatio` before the lot (376 / 387 vs 11 / 387 for the control). Probable. Not a damage value |
 | `0xFB9DBF08` | f32 | `killRange` | **`HealthRatio` = Health / MaxHealth** — validated 852 / 854 (20 rounds / 12 matches). Not a range |
 | `0xA5F688E7` | u32 | `hitZone` | **`PlayerLifeState`** (probable): 0 ⇒ health > 0 (268 / 268), 2 / 3 / 4 around DBNO and deaths, same distribution for headshots and body shots. **Not a hit zone** |
@@ -627,7 +886,7 @@ against game behaviour; treat them as hints, not contracts.
 | Hash | Type | Occurrences | Distinct entities | Probable meaning |
 |------|------|------------:|------------------:|------------------|
 | `0xA374F4B6` | u32 | 697 184 | 1 369 | Per-entity tick / sequence counter (values 0..249, monotone in time) — **probable** |
-| `0x6C463718` | u32 | 337 182 | 79 (one per replay) | **Round timestamp ms** (also re-used as kill TLV `roundTimeMs`) |
+| `0x6C463718` | u32 | 337 182 | 79 (one per replay) | `TimerInMilliseconds` of `MatchTimerViewModel`: round **countdown** in ms (pass 2, H-113, probable; also re-used as kill TLV `roundTimeMs`) |
 | `0xA80080B0` | u8 | 76 146 | 3 294 | Boolean flag — active/inactive state — **probable** |
 | `0xD373835C` | f32 | 68 591 | 942 | Animation lerp 0..1 — **probable**. Pass-1 name: `ProgressRatio` (probable). |
 | `0x54E5D055` | f32 | 69 725 | 138 | Animation lerp 0..1 — **probable**. Pass-1 name: `RefillRatio` (probable). |
@@ -636,7 +895,7 @@ against game behaviour; treat them as hints, not contracts.
 | `0xC1406A0D` | f32 | 22 898 | 3 766 | Values cluster 88..110, sometimes 0 — possibly speed scalar or anim timer. Pass-1 name: `Angle` (probable). |
 | `0x0AD3AA3E` | u64 | 14 317 | 2 850 | Entity ref (parent / owner) — **probable**. Pass-1 name: `UniqueID` (probable). |
 | `0x6252FDFF` | u32 | 13 122 | 6 382 | Small enum 0/1/2 — **probable** state field. Pass-1 name: `State` (probable). |
-| `0xC9EF071F` | u32 | 12 944 | 79 (one per replay) | Per-replay tick counter — **probable** server tick |
+| `0xC9EF071F` | u32 | 12 944 | 79 (one per replay) | `TimerInSeconds`: round countdown in whole seconds (the analyzer's timer ticks) |
 | `0x2477AC66` | u32 | 12 819 | 1 398 | Small enum 0..3 — **probable**. Pass-1 name: `EquippedWeaponType` (probable). |
 | `0xEC0D4FF6` | f32 | 10 477 | 20 (one per 20/79 replays) | f32 0..1 lerp — candidates: defuser progress, drone deploy anim |
 | `0xD48DDCA4` | u8 | 10 065 | 789 | Boolean flag — **probable**. Pass-1 name: `CanFire` (probable). |
@@ -659,10 +918,10 @@ against game behaviour; treat them as hints, not contracts.
 > and must not be used as player health. Player health is `Health`
 > `0xC9762625` / `MaxHealth` `0x72A64911` / `HealthRatio` `0xFB9DBF08` in the
 > property stream (one health object per player, linked from the player
-> object by property `0xC4DC5441`; 20 / 20 rounds). Dating deaths with
-> `Health` is not demonstrated: it works for 85 / 145 deaths (59 %), updates
-> are sparse and the prelude carries the previous round's state — target of
-> pass 2.
+> object by property `0xC4DC5441`; 20 / 20 rounds). Pass 2: deaths are dated
+> by `PlayerLifeState → 4`, not by `Health` (written at only 45 % of the
+> deaths); the analyzer publishes the series as `analysis.playerLife` (see
+> "Players, life and deaths").
 
 **Hash**: `0x4171D3C3` (in post-80% region)
 
@@ -952,3 +1211,93 @@ Probable slot names: `Drone` `0x2F4A3E60`, `RappelGadget` `0xE8097618`,
 | `0xF0AE3B1B` | `IsAimed` | `0xF1E2874C` | `IsExtended` | `0xF2E1E039` | `Height` |
 | `0xF32D7DF5` | `StartAnimation` | `0xF3944B39` | `HideAmmoLeft` | `0xF4F41083` | `MatchPlacement` |
 | `0xF5DD782A` | `WeaponReticleType` | `0xF62AA42C` | `VotingType` | `0xF81C1A0B` | `IsPierceable` |
+
+## Named hashes (pass 2)
+
+Source: `re-work/hashes.md` (187 names, all exact CRC32) and the validator's
+report on 24 rounds. An exact CRC32 is necessary but not sufficient (the 5
+wrong pass-1 names also had one); the evidence is the name families
+(…Channel, …ViewModel, …VM), the reference edges and the properties whose
+meaning a truth validates.
+
+### Validated (24 rounds / 12 matches)
+
+| Hash | Name | Evidence |
+|------|------|----------|
+| `0xE3C4A520` … `0xF43A4E01` | 11 section names `<Name>Channel` | H-110 (see the file model table) |
+| `0xC9762625` | `Health` | PLS states consistent with Health (H-321); HealthRatio = Health / MaxHealth (pass 1) |
+| `0x72A64911` | `MaxHealth` | idem |
+| `0xA5F688E7` | `PlayerLifeState` | enum 0..4, death = 4 (H-321, H-323) |
+| `0x725D9CCD` | `MatchDeaths` | +1 at PLS → 4: 173/174 (H-323) |
+| `0xC4DC5441` | `PlayerLifeVM` | player → life object 236/236 (H-320) |
+| `0x389B21EB` | `PlayerStatsVM` (name probable) | player → stats object 236/236 (H-320) |
+| `0xC845D4EE` | account id64 (unnamed) | = header player id; pawn rule 234/234 (H-220) |
+| `0xB95094E1` / `0x42BE0FCB` | `LeftToeBase` / `RightToeBase` (list items) | foot geometry (H-115) |
+
+Corrections: `TimerInMilliseconds` `0x6C463718` is a **countdown** (H-113);
+the player-block words carrying `Undefined` / `Started` / `Finished` /
+`Intro` / `Outro` are **not** a round state (H-116). `PlayerLifeState` was
+already renamed from "hitZone" in pass 1.
+
+### Probable
+
+Classes of HUD objects, `crc32("<Name>ViewModel")` (H-111):
+
+| Hash | Name | Hash | Name | Hash | Name |
+|------|------|------|------|------|------|
+| `0x02C6BEEB` | `HackingDroneDetailViewModel` | `0x09E48417` | `MatchViewModel` | `0x0A69449F` | `GadgetViewModel` |
+| `0x0BE199AF` | `WeaponAmmoViewModel` | `0x0E9AE64D` | `GrimReticleViewModel` | `0x12C6B1D2` | `TeamViewModel` |
+| `0x133A205E` | `ControllableCameraViewModel` | `0x210073FA` | `MatchTimerViewModel` | `0x22778671` | `OperatorDetailViewModel` |
+| `0x23131A68` | `BlitzInteractionsViewModel` | `0x23C1CD9D` | `OperatorCardPortraitElementViewModel` | `0x2E4E2674` | `GadgetDetailViewModel` |
+| `0x3156A3FF` | `GrimKawanWeaponViewModel` | `0x3FC6980C` | `PlayerLifeViewModel` | `0x426A31A4` | `TeamSpawnLocationVoteViewModel` |
+| `0x47699D2B` | `HudTickerItemViewModel` | `0x4F3DD833` | `FriendlyFireFeedbackViewModel` | `0x5360EEBE` | `BulletproofCameraViewModel` |
+| `0x55261262` | `DroneInventoryItemViewModel` | `0x57418949` | `DangerIndicatorsViewModel` | `0x597A6B9F` | `GrenadeIndicatorItemViewModel` |
+| `0x62E18AFF` | `EffectsViewModel` | `0x67DE8278` | `GameObjectViewModel` | `0x685A7998` | `OperatorCardDetailViewModel` |
+| `0x68C0F2D3` | `RoundsHistoryItemViewModel` | `0x69642CED` | `SpawnLocationVoteViewModel` | `0x6BE4022B` | `OperatorBanningViewModel` |
+| `0x6E365D35` | `MarkerDataViewModel` | `0x79366538` | `HudTickerViewModel` | `0x7BB59F57` | `PlayerLoadoutViewModel` |
+| `0x82A1EE22` | `DangerIndicatorItemViewModel` | `0x85CC855F` | `InventoryItemDetailViewModel` | `0x8849C2B6` | `MaverickReticleViewModel` |
+| `0x88EEDF38` | `OperatorCardElementViewModel` | `0x8BB448C3` | `StaticReticleViewModel` | `0x8E43EFAE` | `HibanaInteractionsViewModel` |
+| `0x92E76521` | `GadgetLoadoutStateViewModel` | `0x96518335` | `DocInteractionsViewModel` | `0x97E85927` | `PlayerViewModel` |
+| `0xA191A518` | `PlayerStatsViewModel` | `0xA88D01F6` | `RoundsHistoryViewModel` | `0xA9A2B4C9` | `FragGrenadeReticleViewModel` |
+| `0xBE899C9E` | `EffectItemViewModel` | `0xC4EB30B4` | `DroneInfoViewModel` | `0xC9797E72` | `EffectIndicatorItemViewModel` |
+| `0xDE4B2ACA` | `TextureViewModel` | `0xE02BAA0E` | `WeaponViewModel` | `0xE60C3641` | `LocationViewModel` |
+| `0xE639483B` | `HackingDroneViewModel` | `0xF36B21B2` | `DefuserInteractionViewModel` | `0xF4B8C227` | `AmaruReticleViewModel` |
+| `0xF63E74A4` | `HibanaReticleViewModel` | `0xF68158C4` | `WeaponReticleViewModel` | `0xF959C6CD` | `HackingDroneInfoViewModel` |
+| `0xFAF85FEC` | `WeaponDetailViewModel` | `0xFFEE7620` | `OperatorInfoViewModel` |  |  |
+
+Properties (H-112 references "…VM", H-113 values, H-325):
+
+| Hash | Name | Hash | Name | Hash | Name |
+|------|------|------|------|------|------|
+| `0x00DE4B70` | `LevelProgression` | `0x016DEE40` | `AssociatedVM` | `0x039758B9` | `Operators` |
+| `0x109F2030` | `TeamName` | `0x13B42D95` | `WallStateList` | `0x16579CD1` | `GameObjectVM` |
+| `0x1AB28332` | `OperatorInfo` | `0x22747CC0` | `Messages` | `0x25F36D5D` | `HasHitIndicators` |
+| `0x29AA7AA5` | `Detail` | `0x2A042DC1` | `RoundsHistory` | `0x2BA12793` | `PrimaryWeaponVM` |
+| `0x2ED0C5D7` | `Operator` | `0x302C7AA8` | `PlayersVM` | `0x306896D5` | `ShowHackedGadgetIcon` |
+| `0x326B457E` | `RoundsHistoryVM` | `0x33CB7D0A` | `GameModeViewModel` | `0x34C6389B` | `WorldWeaponVM` |
+| `0x39E5D1E8` | `PlayerLoadoutVM` | `0x3C8A7831` | `DangerIndicatorsVM` | `0x49EC7D97` | `SpawnLocationVoteVM` |
+| `0x49FA10B0` | `GadgetStates` | `0x4DDB34EE` | `Texture` | `0x4E1DCAA6` | `GameModeName` |
+| `0x50161C95` | `TeamVM` | `0x5C23374C` | `EffectsVM` | `0x5E5679CF` | `GrimReticleType` |
+| `0x667AA21D` | `LocalPlayerTeamVM` | `0x6ACB69B6` | `IsEquippedEvent` | `0x70F8082E` | `EffectIndicatorsVM` |
+| `0x7291F53E` | `MarkerType` | `0x7677D3C9` | `DroneStateList` | `0x7BCFAD80` | `ExtraHealthRatio` |
+| `0x80229E37` | `OperatorVM` | `0x83409903` | `SecondaryWeaponVM` | `0x8562838A` | `Reticle` |
+| `0x86BA476F` | `HitIndicatorsVM` | `0x872827D8` | `ControllableCamerasVM` | `0x895EF590` | `TeamSpawnLocationVoteVM` |
+| `0x8ED4EF7A` | `SortedPlayers` | `0x9181A950` | `GadgetStateList` | `0x9729027C` | `WorldPosition` |
+| `0x9DD9F75E` | `FriendlyFireFeedbackVM` | `0xA24F989A` | `SpawnedDronesVM` | `0xA684E3FC` | `IsPrimaryAmmo` |
+| `0xC4283015` | `MaxHackedItemCount` | `0xC68869CD` | `EnemyTeamVM` | `0xC6EEF0DD` | `HibanaReticleType` |
+| `0xC72F2AB6` | `OperatorCard` | `0xC7A0D64C` | `OperatorAbilityVM` | `0xCA8DC027` | `GameModeInteractionVM` |
+| `0xD1D14B6E` | `OperatorBanningVM` | `0xD2328680` | `Foreground` | `0xD261B018` | `DronesVM` |
+| `0xD67FD11E` | `PrimaryAmmoVM` | `0xD961FC99` | `hit flag (unnamed)` | `0xDA242EFC` | `DangerIndicatorType` |
+| `0xDAD23F01` | `MaxHealth + 20 (unnamed)` | `0xE25C2191` | `ShowHackingDistance` | `0xE35E9490` | `BackTexture` |
+| `0xE733C242` | `DroneStates` | `0xE97CA1C2` | `StaticReticleType` | `0xEA971725` | `IsInventoryReady` |
+| `0xEED1A8C2` | `HackingDroneInfo` | `0xF26A5B2C` | `MarkerDataVM` | `0xF335B780` | `Background` |
+| `0xF7B590D8` | `SecondaryGadgetVM` | `0xF9995E72` | `DBNOProgress` | `0xFBC3463E` | `MatchTimerVM` |
+| `0xFC189648` | `MidTexture` | `0xFC9154BD` | `MatchVM` | `0xFEBFF314` | `GrenadeIndicatorsVM` |
+| `0xFF1B67B0` | `CooldownProgressRatio` |  |  |  |  |
+
+SPAWN pair keys (H-114): `WeaponSkin` `0x02302D3D`, `ProjectileSkin` `0x0D5A8D79`, `Charm` `0x40FCADEE`, `GadgetPropSkin` `0x433ED9B4`, `Sight` `0x486B73A0`, `Parameters` `0x49CE4B2E`, `Underbarrel` `0x6490DD28`, `MVPData` `0x76F16CA7`, `Grip` `0x94C8A274`, `Barrel` `0x9DCD3281`, `Skin` `0xA24BC720`, `WeaponSet` `0xAF5106DC`, `Magazine` `0xCEFA4DB2`, `AnimationParameters` `0xEF1C7C37`.
+
+Hashes with no name found (H-117, > 2.5 G candidates): entity classes of the
+SPAWN chains (`0x8FC28A7A`, `0xF8017953`, `0x16F69084`…), P blocks
+(`0x42D554AB`, `0xAA075363`…), 20 list items, the keys of the SoundChannel
+and FXChannel lists (Wwise FNV-1 does not match either).

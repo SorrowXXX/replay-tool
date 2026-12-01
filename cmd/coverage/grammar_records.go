@@ -55,11 +55,14 @@ func (s *scanner) gRecords(c *cur, _ string) {
 			} else {
 				key = "update (empty)"
 			}
-			s.gUpdate(rc, s.classes[ref])
+			s.gUpdate(rc, s.classes[ref], s.classHash[ref])
 		case archSpawn:
 			key = fmt.Sprintf("spawn size %d", size)
 			s.classes[ref] = size
 			s.gSpawn(rc, false)
+			if h := spawnClassHash(s.b, body, end); h != 0 {
+				s.classHash[ref] = h
+			}
 		case archObj62:
 			key = "archetype 0x62"
 			s.gSpawn(rc, true)
@@ -81,12 +84,13 @@ func (s *scanner) gRecords(c *cur, _ string) {
 }
 
 // gUpdate reads an FC-UPDATE body (H-200, probable): [M u8] then one group per
-// set bit of M, in the order 0x80, 0x40, 0x20, 0x10, 0x08. The group form of
-// 0x20 / 0x08 depends on the entity class (SPAWN size, 0 when unknown).
-func (s *scanner) gUpdate(c *cur, cls int) {
+// set bit of M, in the order 0x80, 0x40, 0x20, 0x10, 0x08, 0x04. The group
+// form of 0x40 / 0x20 / 0x08 depends on the entity class (SPAWN size, 0 when
+// unknown, and last hash of the SPAWN class chain).
+func (s *scanner) gUpdate(c *cur, cls int, clsHash uint32) {
 	m := c.u8()
 	c.markBack(c.p-1, levelProbable) // group mask (H-200)
-	if c.bad || m&0x07 != 0 {
+	if c.bad || m&0x03 != 0 || (m&0x04 != 0 && cls != classPlayer) {
 		c.bad = true
 		return
 	}
@@ -94,7 +98,11 @@ func (s *scanner) gUpdate(c *cur, cls int) {
 		gTransform(c, false)
 	}
 	if m&0x40 != 0 && !c.bad {
-		c.try(false, func() { gPacket(c) }, func() { gPolyline(c) })
+		if clsHash == classDroneHash {
+			c.try(false, func() { gDrone40(c) }, func() { gPacket(c) }, func() { gPolyline(c) })
+		} else {
+			c.try(false, func() { gPacket(c) }, func() { gPolyline(c) })
+		}
 	}
 	if m&0x20 != 0 && !c.bad {
 		switch {
@@ -110,17 +118,77 @@ func (s *scanner) gUpdate(c *cur, cls int) {
 		gPacket(c)
 	}
 	if m&0x08 != 0 && !c.bad {
-		switch cls {
-		case classPlayer:
+		switch {
+		case cls == classPlayer:
 			gPlayerD(c)
-		case class266:
+		case cls == class266 || clsHash == classWeaponHash:
 			gD266(c)
-		case 0:
+		case cls == 0:
 			c.try(true, func() { gPlayerD(c) }, func() { gD266(c) })
 		default:
 			c.bad = true // D group of other classes: not described
 		}
 	}
+	if m&0x04 != 0 && !c.bad {
+		gPawnM04(c)
+	}
+}
+
+// gPawnM04 reads the M&0x04 group of pawns (H-231, probable): [u8 mask] then
+// bit0 u8, bit1 u8, bit3 u32, bit2 account id64, bit4 u8, in that order.
+func gPawnM04(c *cur) {
+	m := c.u8()
+	if c.bad || m&^0x1F != 0 {
+		c.bad = true
+		return
+	}
+	c.markBack(c.p-1, levelProbable)
+	if m&0x01 != 0 {
+		c.take(1, levelProbable)
+	}
+	if m&0x02 != 0 {
+		c.take(1, levelProbable)
+	}
+	if m&0x08 != 0 {
+		c.take(4, levelProbable)
+	}
+	if m&0x04 != 0 {
+		c.take(8, levelProbable) // account id64 (= the player's, 234/241)
+	}
+	if m&0x10 != 0 {
+		c.take(1, levelProbable) // written 0-9 ticks after the death marker
+	}
+}
+
+// gDrone40 reads the long 0x40 group of drones (H-230, validated): 120 bytes
+// [ref8 = own entity][u8 0][f32 60.0][01 00 01][8 x id64][15 x 0][XYZ f32][13 x 0].
+func gDrone40(c *cur) {
+	if !c.need(120) {
+		return
+	}
+	if binary.LittleEndian.Uint32(c.b[c.p+9:]) != 0x42700000 { // f32 60.0
+		c.bad = true
+		return
+	}
+	c.take(8, levelProbable) // own entity ref
+	c.take(16, levelFramed)  // u8 0, f32 60.0, 01 00 01 + 8 bytes
+	c.take(56, levelFramed)  // rest of the 8 ids (not player accounts, meaning unknown)
+	c.take(15, levelFramed)
+	c.take(12, levelDecoded) // drone position (within 0.5 m of the transform, 27 259/27 271)
+	c.take(13, levelFramed)
+}
+
+// spawnClassHash returns the last hash of the class chain of a SPAWN body.
+func spawnClassHash(b []byte, p, e int) uint32 {
+	q := p + 8 + 4 + 12 + 16 + 1 + 8
+	if q+4 > e {
+		return 0
+	}
+	n := int(binary.LittleEndian.Uint32(b[q:]))
+	if n <= 0 || q+4+4*n > e {
+		return 0
+	}
+	return binary.LittleEndian.Uint32(b[q+4+4*(n-1):])
 }
 
 // gTransform reads the transform group (H-201, H-202, validated):
@@ -174,8 +242,8 @@ func gLists(c *cur) {
 			if isBone {
 				c.markBack(c.p-4, levelDecoded) // exact CRC32 name (H-205)
 			}
-			if isBone && t == 0x00 && (bone == "LeftFoot" || bone == "RightFoot") {
-				c.take(12, levelDecoded) // foot position (H-205)
+			if isBone && t == 0x00 && (bone == "LeftFoot" || bone == "RightFoot" || bone == "LeftToeBase" || bone == "RightToeBase") {
+				c.take(12, levelDecoded) // foot / toe position (H-205, H-115)
 				c.take(4, levelProbable) // f32 1.0
 				c.take(16, levelDecoded) // foot orientation
 				c.take(4, levelProbable) // weight in [0, 1]
@@ -189,20 +257,28 @@ func gLists(c *cur) {
 				c.take(4, levelFramed)
 				continue
 			}
-			// 0x03 / 0x07 / 0x0B: u16 idx, ref F0 (target unknown), u32 0, f32 / u32.
-			c.take(n, levelFramed)
+			// 0x03 / 0x07 / 0x0B: u16 idx, ref8 = parent field of a SPAWN (H-227,
+			// validated 6 619 228/6 619 228), u32 0, f32 / u32.
+			c.take(2, levelFramed)
+			c.take(8, levelDecoded)
+			c.take(n-10, levelFramed)
 		}
 		c.take(2, levelFramed) // Y
 	}
 }
 
-// gPacket reads a P packet (H-206, probable): [S u8] S&4: [u16 len][hash][len-4]
-// fixed-size block ; S&8: [u8 n] n x [hash u32][u32 1][f32] (camera item, H-209).
+// gPacket reads a P packet (H-206, probable): [S u8] S&2: [u8 n] n x (u32 value,
+// u32 category) (H-231, probable) ; S&4: [u16 len][hash][len-4] fixed-size
+// block ; S&8: [u8 n] n x [hash u32][u32 1][f32] (camera item, H-209).
 func gPacket(c *cur) {
 	sb := c.u8()
-	if c.bad || sb&^0x0C != 0 {
+	if c.bad || sb&^0x0E != 0 {
 		c.bad = true
 		return
+	}
+	if sb&2 != 0 {
+		n := c.u8()
+		c.take(8*n, levelProbable) // animation tags (category 0x039758B9 at the death)
 	}
 	if sb&4 != 0 {
 		l := c.u16()
@@ -215,8 +291,11 @@ func gPacket(c *cur) {
 		c.take(l-4, levelFramed)
 		if !c.bad && h == playerBlockHash && l-4 == 717 {
 			for _, f := range playerBlockFields {
-				c.o.spans = append(c.o.spans, span{start + f.Off, start + f.Off + 4, levelProbable}) // H-207
+				c.o.spans = append(c.o.spans, span{start + f.Off, start + f.Off + 4, f.Level}) // H-207, H-221..H-226
 			}
+		}
+		if !c.bad && h == weaponBlockHash && l-4 >= 12 {
+			c.o.spans = append(c.o.spans, span{start + 4, start + 12, levelProbable}) // H-228: state + duration
 		}
 	}
 	if sb&8 != 0 {
@@ -266,14 +345,27 @@ func gPlayerD(c *cur) {
 	c.take(n, levelFramed)
 }
 
-// gD266 reads the class-266 D group (H-212): [u8 n] n x [u8 tag][value].
+// gD266 reads the weapon D group (H-212, H-229): [u8 n] n x [u8 tag][value].
+// Tag 0x06 (46 bytes) is a shot trace: u16, origin XYZ, f32 1.0, unit
+// direction, f32 0, f32 range, f32, u32 (probable).
 func gD266(c *cur) {
 	n := c.u8()
 	for i := 0; i < n && !c.bad; i++ {
-		sz, ok := class266DTag[byte(c.u8())]
+		tag := byte(c.u8())
+		sz, ok := class266DTag[tag]
 		if !ok {
 			c.bad = true
 			return
+		}
+		if tag == 0x06 {
+			c.take(2, levelFramed)
+			c.take(12, levelProbable) // origin
+			c.take(4, levelFramed)
+			c.take(12, levelProbable) // unit direction
+			c.take(4, levelFramed)
+			c.take(4, levelProbable) // range
+			c.take(8, levelFramed)
+			continue
 		}
 		c.take(sz, levelFramed)
 	}

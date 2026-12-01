@@ -71,14 +71,16 @@ type scanner struct {
 	tlvs    []tlvHit
 	stats   map[string]*grammarStat // by section name (+ "prelude blocks")
 	classes map[uint64]int          // entity ref -> SPAWN size (entity class)
-	secs    []section
-	blocks  []preludeBlock
-	framed  bool
-	shuffle bool // control: shuffle entry payloads before reading them
+	// classHash: entity ref -> last hash of the SPAWN class chain
+	classHash map[uint64]uint32
+	secs      []section
+	blocks    []preludeBlock
+	framed    bool
+	shuffle   bool // control: shuffle entry payloads before reading them
 }
 
 func newScanner(b []byte) *scanner {
-	return &scanner{b: b, lv: make([]level, len(b)), stats: map[string]*grammarStat{}, classes: map[uint64]int{}}
+	return &scanner{b: b, lv: make([]level, len(b)), stats: map[string]*grammarStat{}, classes: map[uint64]int{}, classHash: map[uint64]uint32{}}
 }
 
 func (s *scanner) mark(a, z int, l level) {

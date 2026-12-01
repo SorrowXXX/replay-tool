@@ -2,7 +2,7 @@ package main
 
 import "encoding/binary"
 
-// ---- Property operation stream: 0x0BDD8FA9 and its prelude block ---------------
+// ---- HUDChannel 0x0BDD8FA9: property operation stream and its prelude block ----
 //
 //	payload = [u8 K=4] K x channel                       (H-301, validated)
 //	channel = [u32 len] lots                               (0: class 0x09E48417, 1: 0x79366538 killfeed,
@@ -38,6 +38,9 @@ func (s *scanner) gLot(c *cur, end int, region string) {
 	c.take(16, levelFramed) // root ref8, class, n
 	if c.bad {
 		return
+	}
+	if _, ok := classNames[binary.LittleEndian.Uint32(c.b[c.p-8:])]; ok {
+		c.o.spans = append(c.o.spans, span{c.p - 8, c.p - 4, levelProbable}) // class name (H-111)
 	}
 	n := int(binary.LittleEndian.Uint32(c.b[c.p-4:]))
 	for i := 0; i < n && !c.bad; i++ {
@@ -98,7 +101,8 @@ func (s *scanner) gOp(c *cur, region string) {
 	c.o.tlvs = append(c.o.tlvs, tlvHit{hash: h, length: vlen, value: v, region: region})
 }
 
-// ---- 0xD354FE63 (H-307 validated; meanings H-308 / H-309 probable) ------------
+// ---- SoundChannel 0xD354FE63 (H-307 validated; H-308 / H-309 / H-331 probable,
+// H-330 validated) ----------------------------------------------------------------
 //
 //	payload = [u16 mask] ; for each bit i (increasing): [u16 n] n x record_i
 func (s *scanner) gD354(c *cur, _ string) {
@@ -115,11 +119,16 @@ func (s *scanner) gD354(c *cur, _ string) {
 		for k := 0; k < n && !c.bad; k++ {
 			switch i {
 			case 0:
-				// +0 owner ref, +28/+32 X/Y of the owner (H-309), then 2 extension lists.
+				// Sound start (H-331, probable): +0 emitter ref, +8 u32 0, +12 asset
+				// id A, +20 A', +28/+32 X/Y of the emitter (H-309), +36 u16 a,
+				// +38 u16 seq (key closed by list 7, H-330), +40 carrier ref,
+				// +48 u32 category, +52 u32 (3 <=> A != A'), then 2 extension lists.
 				c.take(8, levelProbable)
-				c.take(20, levelFramed)
+				c.take(4, levelFramed)
+				c.take(16, levelProbable)
 				c.take(8, levelProbable)
-				c.take(20, levelFramed)
+				c.take(4, levelDecoded) // key a, seq (validated by list 7)
+				c.take(16, levelProbable)
 				for j := 0; j < 2 && !c.bad; j++ {
 					kn := c.u8()
 					for x := 0; x < kn && !c.bad; x++ {
@@ -137,6 +146,8 @@ func (s *scanner) gD354(c *cur, _ string) {
 				c.take(16, levelProbable)
 			case 6: // localized-string id ...65 (H-108)
 				c.take(8, levelProbable)
+			case 7: // [ref8][u16 a][u16 seq]: end of the list-0 sound with the same key (H-330, 375 500/375 500)
+				c.take(12, levelDecoded)
 			default:
 				c.take(d354Size[i], levelFramed)
 			}
@@ -144,9 +155,13 @@ func (s *scanner) gD354(c *cur, _ string) {
 	}
 }
 
-// ---- 0x3D6AEEF5 (H-311 validated; meaning H-312 weak, not used) ---------------
+// ---- FXChannel 0x3D6AEEF5 (H-311 validated; H-327 / H-328 pass 2) -------------
 //
 //	payload = [u8 mask] ; bits in order 0,2,3,4,5,1,6,7: [u32 n] n x record
+//	list 7 record, by kind (structure validated, meaning probable):
+//	  1 (34) [01][u32 instance][u64 asset][ref8 r1][ref8 r2][u32][u8]   create
+//	  2 (6)  [02][u32 instance][u8 code 4/5]                           destroy
+//	  3 (41) [03][u32 instance][hash op][u32 type][u32 h13][u64 target][16 value]
 func (s *scanner) g3D6A(c *cur, _ string) {
 	mask := c.u8()
 	for _, i := range d3d6aOrder {
@@ -171,37 +186,81 @@ func (s *scanner) g3D6A(c *cur, _ string) {
 			if !c.need(1) {
 				return
 			}
-			sz, ok := d3d6aB7Kinds[c.b[c.p]]
-			if !ok {
+			kind := c.b[c.p]
+			sz, ok := d3d6aB7Kinds[kind]
+			if !ok || !c.need(sz) {
 				c.bad = true
 				return
 			}
-			c.take(sz, levelFramed)
+			switch kind {
+			case 1:
+				c.take(1, levelFramed)
+				c.take(4, levelProbable)  // instance id
+				c.take(8, levelProbable)  // asset id
+				c.take(16, levelProbable) // carrier refs r1, r2
+				c.take(5, levelFramed)
+			case 2:
+				c.take(1, levelFramed)
+				c.take(4, levelProbable) // instance id (alive: 937/937)
+				c.take(1, levelFramed)
+			case 3:
+				op := binary.LittleEndian.Uint32(c.b[c.p+5:])
+				typ := binary.LittleEndian.Uint32(c.b[c.p+9:])
+				c.take(1, levelFramed)
+				c.take(4, levelProbable) // instance id
+				c.take(8, levelFramed)   // parameter hash, value type
+				c.take(4, levelFramed)   // h13 (not a name CRC, H-117)
+				c.take(8, levelProbable) // target id
+				if typ == 2 && (op == 0x66B0F313 || op == 0x77EC438C) {
+					c.take(16, levelProbable) // RGBA colour (x intensity), H-328
+				} else {
+					c.take(16, levelFramed)
+				}
+			}
 		}
 	}
 }
 
-// ---- 0x35C4A4AC (H-313, probable) ----------------------------------------------
+// ---- ControllerChannel 0x35C4A4AC (H-326, validated) ------------------------
 //
-//	entry = [u8 n] n x ([id64 account][u8 f][u8 g][u8 0xFF] + 1 if f&0x40 + ref8 if f&0x80 + 2 x f32 if g&0x08)
+//	entry   = [u8 n] n x element
+//	element = [id64 account][u8 f][u8 g] + [u8 h] if f&0x20 + 2 bytes if f&0x18
+//	          + 1 byte if f&0x40 + ref8 observed entity if f&0x80 + 2 x f32 if g&0x08
+//	          + ref8 pawn if g&0x02 + 8 bytes if g&0x04 + [u32][id64][u8] if g&0x10
+//
+// The account id64 (= header player id) and the pawn ref are validated by the
+// player <-> pawn rule (H-220, 234/234).
 func (s *scanner) g35C4(c *cur, _ string) {
 	n := c.u8()
 	for i := 0; i < n && !c.bad; i++ {
-		c.take(8, levelProbable) // account id
+		c.take(8, levelDecoded) // account id64
 		f := c.u8()
 		g := c.u8()
-		if c.u8() != 0xFF {
-			c.bad = true
-			return
+		if f&0x20 != 0 {
+			c.take(1, levelFramed)
+		}
+		if f&0x18 != 0 {
+			c.take(2, levelFramed)
 		}
 		if f&0x40 != 0 {
 			c.take(1, levelFramed)
 		}
 		if f&0x80 != 0 {
-			c.take(8, levelFramed) // entity observed by this player (probable, not used)
+			c.take(8, levelProbable) // entity observed by this player
 		}
 		if g&0x08 != 0 {
 			c.take(8, levelFramed)
+		}
+		if g&0x02 != 0 {
+			c.take(8, levelDecoded) // pawn entity ref (H-220)
+		}
+		if g&0x04 != 0 {
+			c.take(8, levelFramed)
+		}
+		if g&0x10 != 0 {
+			c.take(4, levelFramed)
+			c.take(8, levelProbable) // account id64
+			c.take(1, levelFramed)
 		}
 	}
 }

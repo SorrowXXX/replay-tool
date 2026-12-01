@@ -32,10 +32,10 @@ type knownHash struct {
 // used. Meanings contradicted by pass 1 (D-3) were downgraded and renamed.
 var knownHashes = map[uint32]knownHash{
 	// Semantics parsed by dissect listeners, not contradicted by pass 1.
-	0xDC9B9407: {"ReplayUserName (player record)", Confirmed},
+	0xDC9B9407: {"ReplayUserName (PlayerViewModel)", Confirmed},
 	0xE40B26A9: {"attacker operator swap", Confirmed},
 	0xCA9998AF: {"LocationName (spawn point)", Confirmed},
-	0xC9EF071F: {"round timer tick (countdown seconds)", Confirmed},
+	0xC9EF071F: {"TimerInSeconds (countdown, s)", Confirmed},
 	0x8BE53459: {"match feedback (kill/DBNO/death)", Confirmed},
 	0xD958C8A9: {"defuser timer", Confirmed},
 	0x804FDAEC: {"MatchScore (scoreboard score)", Confirmed},
@@ -58,7 +58,7 @@ var knownHashes = map[uint32]knownHash{
 	0x8F0292B5: {"kill: reserved (always 0)", Confirmed},
 	0x37BF3E90: {"kill: kill-type marker (always 1)", Confirmed},
 	0x0B64ADA5: {"kill: reserved (always 0)", Confirmed},
-	0x6C463718: {"round timestamp ms", Confirmed},
+	0x6C463718: {"TimerInMilliseconds (countdown, ms; not elapsed time, H-113)", Probable},
 	0x2219EC10: {"kill: sub-stream flag", Confirmed},
 	0x5BC4BC84: {"kill: Y11 metadata 1/2 (semantics unknown)", Probable},
 	0xEDB81094: {"kill: extra enum A", Probable},
@@ -68,7 +68,7 @@ var knownHashes = map[uint32]knownHash{
 	0x507B2E78: {"VictimColor (not team + 1)", Probable},
 	0xFB9DBF08: {"HealthRatio (Health / MaxHealth)", Confirmed}, // ex "killRange", 852/854
 	0xC9527BDD: {"PreviousHealthRatio", Probable},               // ex "killDamage"
-	0xA5F688E7: {"PlayerLifeState", Probable},                   // ex "hitZone", not headshot-related
+	0xA5F688E7: {"PlayerLifeState", Confirmed},                  // 0 alive .. 4 dead (H-321, H-323 validated)
 	0x41B24805: {"Index", Probable},                             // ex "cumulative kill count"
 	0x7F29E296: {"Duration", Probable},                          // ex "DBNO marker", always 5.0
 	0xF32D7DF5: {"StartAnimation", Probable},                    // ex "DBNO finish flag"
@@ -127,7 +127,7 @@ var knownHashes = map[uint32]knownHash{
 	0x09CAAEDE: {"IsOwner", Probable},
 	0xC43218CC: {"SelectedWeaponType", Probable},
 	0x457AEBA0: {"GadgetName", Probable},
-	0xC9762625: {"Health", Probable},
+	0xC9762625: {"Health", Confirmed}, // PlayerLifeViewModel (H-320, H-321)
 	0x9E86393A: {"IsVisible", Probable},
 	0x30EF638D: {"IsPrimaryWeapon", Probable},
 	0x4CF6B9B5: {"IsSelected", Probable},
@@ -140,10 +140,10 @@ var knownHashes = map[uint32]knownHash{
 	0xF5DD782A: {"WeaponReticleType", Probable},
 	0x4A6A6FB3: {"IsAttacker", Probable},
 	0x82FAC0D0: {"IsLegendary", Probable},
-	0x725D9CCD: {"MatchDeaths", Probable},
+	0x725D9CCD: {"MatchDeaths", Confirmed}, // +1 at PlayerLifeState -> 4: 173/174 (H-323)
 	0x7242F48D: {"CurrentOperatorIcon", Probable},
 	0x8F18CC63: {"OperatorName", Probable},
-	0x72A64911: {"MaxHealth", Probable},
+	0x72A64911: {"MaxHealth", Confirmed}, // HealthRatio = Health/MaxHealth (pass 1, 852/854)
 	0xE5D5FDCC: {"IsBlinking", Probable},
 	0x50A168D0: {"IsDisabled", Probable},
 	0x2CECF817: {"Type", Probable},
@@ -229,6 +229,152 @@ var knownHashes = map[uint32]knownHash{
 	0xF81C1A0B: {"IsPierceable", Probable},
 	0x675EC68C: {"Disclaimer", Probable},
 	0xAB11F11E: {"Timer", Probable},
+
+	// Pass 2, validated (H-220, H-320): player <-> life / stats objects and
+	// the account id64 that links a player name to its pawn.
+	0xC845D4EE: {"account id64 (PlayerViewModel, = header player id)", Confirmed},
+	0xC4DC5441: {"PlayerLifeVM (-> PlayerLifeViewModel)", Confirmed},
+	0x389B21EB: {"PlayerStatsVM (-> PlayerStatsViewModel)", Confirmed},
+
+	// Pass 2, probable (H-325): PlayerLifeViewModel annexes.
+	0xDAD23F01: {"MaxHealth + 20 (overheal cap)", Probable},
+	0xD961FC99: {"hit flag (always 1, with damage)", Probable},
+
+	// Pass 2, probable names (H-112 reference properties "...VM", H-113 value
+	// properties named in the context of their class; re-work/hashes.md).
+	0xD67FD11E: {"PrimaryAmmoVM", Probable},
+	0x16579CD1: {"GameObjectVM", Probable},
+	0xD261B018: {"DronesVM", Probable},
+	0xF7B590D8: {"SecondaryGadgetVM", Probable},
+	0x83409903: {"SecondaryWeaponVM", Probable},
+	0x2BA12793: {"PrimaryWeaponVM", Probable},
+	0x302C7AA8: {"PlayersVM", Probable},
+	0x50161C95: {"TeamVM", Probable},
+	0x80229E37: {"OperatorVM", Probable},
+	0x5C23374C: {"EffectsVM", Probable},
+	0xF26A5B2C: {"MarkerDataVM", Probable},
+	0xFC9154BD: {"MatchVM", Probable},
+	0xFBC3463E: {"MatchTimerVM", Probable},
+	0xC68869CD: {"EnemyTeamVM", Probable},
+	0x667AA21D: {"LocalPlayerTeamVM", Probable},
+	0x016DEE40: {"AssociatedVM", Probable},
+	0x34C6389B: {"WorldWeaponVM", Probable},
+	0x39E5D1E8: {"PlayerLoadoutVM", Probable},
+	0x3C8A7831: {"DangerIndicatorsVM", Probable},
+	0x70F8082E: {"EffectIndicatorsVM", Probable},
+	0x86BA476F: {"HitIndicatorsVM", Probable},
+	0xFEBFF314: {"GrenadeIndicatorsVM", Probable},
+	0xA24F989A: {"SpawnedDronesVM", Probable},
+	0xC7A0D64C: {"OperatorAbilityVM", Probable},
+	0xCA8DC027: {"GameModeInteractionVM", Probable},
+	0x49EC7D97: {"SpawnLocationVoteVM", Probable},
+	0x895EF590: {"TeamSpawnLocationVoteVM", Probable},
+	0x872827D8: {"ControllableCamerasVM", Probable},
+	0x9DD9F75E: {"FriendlyFireFeedbackVM", Probable},
+	0x326B457E: {"RoundsHistoryVM", Probable},
+	0xD1D14B6E: {"OperatorBanningVM", Probable},
+	0x039758B9: {"Operators", Probable},
+	0x2ED0C5D7: {"Operator", Probable},
+	0x22747CC0: {"Messages", Probable},
+	0x1AB28332: {"OperatorInfo", Probable},
+	0x29AA7AA5: {"Detail", Probable},
+	0x8562838A: {"Reticle", Probable},
+	0xD2328680: {"Foreground", Probable},
+	0xF335B780: {"Background", Probable},
+	0xEED1A8C2: {"HackingDroneInfo", Probable},
+	0x2A042DC1: {"RoundsHistory", Probable},
+	0x8ED4EF7A: {"SortedPlayers", Probable},
+	0xC72F2AB6: {"OperatorCard", Probable},
+	0x33CB7D0A: {"GameModeViewModel", Probable},
+	0x49FA10B0: {"GadgetStates", Probable},
+	0xE733C242: {"DroneStates", Probable},
+	0x9181A950: {"GadgetStateList", Probable},
+	0x7677D3C9: {"DroneStateList", Probable},
+	0x13B42D95: {"WallStateList", Probable},
+	0x4DDB34EE: {"Texture", Probable},
+	0xFC189648: {"MidTexture", Probable},
+	0xE35E9490: {"BackTexture", Probable},
+	0x109F2030: {"TeamName", Probable},
+	0x9729027C: {"WorldPosition", Probable},
+	0x7291F53E: {"MarkerType", Probable},
+	0x4E1DCAA6: {"GameModeName", Probable},
+	0xDA242EFC: {"DangerIndicatorType", Probable},
+	0xE97CA1C2: {"StaticReticleType", Probable},
+	0xC4283015: {"MaxHackedItemCount", Probable},
+	0x306896D5: {"ShowHackedGadgetIcon", Probable},
+	0xE25C2191: {"ShowHackingDistance", Probable},
+	0x5E5679CF: {"GrimReticleType", Probable},
+	0xC6EEF0DD: {"HibanaReticleType", Probable},
+	0xA684E3FC: {"IsPrimaryAmmo", Probable},
+	0x6ACB69B6: {"IsEquippedEvent", Probable},
+	0x7BCFAD80: {"ExtraHealthRatio", Probable},
+	0xF9995E72: {"DBNOProgress", Probable},
+	0x25F36D5D: {"HasHitIndicators", Probable},
+	0xEA971725: {"IsInventoryReady", Probable},
+	0xFF1B67B0: {"CooldownProgressRatio", Probable},
+	0x00DE4B70: {"LevelProgression", Probable},
+}
+
+// classNames: classes of HUD objects (lot root class, hash2 of reference
+// operations) = crc32("<Name>ViewModel") (H-111, probable; 56 names). Used to
+// mark the class field of lot headers and to label reports.
+var classNames = map[uint32]string{
+	0x09E48417: "MatchViewModel",
+	0x0A69449F: "GadgetViewModel",
+	0x12C6B1D2: "TeamViewModel",
+	0x62E18AFF: "EffectsViewModel",
+	0x97E85927: "PlayerViewModel",
+	0xDE4B2ACA: "TextureViewModel",
+	0xE02BAA0E: "WeaponViewModel",
+	0xE60C3641: "LocationViewModel",
+	0xBE899C9E: "EffectItemViewModel",
+	0x0BE199AF: "WeaponAmmoViewModel",
+	0x0E9AE64D: "GrimReticleViewModel",
+	0x210073FA: "MatchTimerViewModel",
+	0x22778671: "OperatorDetailViewModel",
+	0x23131A68: "BlitzInteractionsViewModel",
+	0x2E4E2674: "GadgetDetailViewModel",
+	0x3FC6980C: "PlayerLifeViewModel",
+	0x5360EEBE: "BulletproofCameraViewModel",
+	0x57418949: "DangerIndicatorsViewModel",
+	0x67DE8278: "GameObjectViewModel",
+	0x6E365D35: "MarkerDataViewModel",
+	0x7BB59F57: "PlayerLoadoutViewModel",
+	0x8849C2B6: "MaverickReticleViewModel",
+	0x8E43EFAE: "HibanaInteractionsViewModel",
+	0x96518335: "DocInteractionsViewModel",
+	0xA191A518: "PlayerStatsViewModel",
+	0xC4EB30B4: "DroneInfoViewModel",
+	0xF36B21B2: "DefuserInteractionViewModel",
+	0xF4B8C227: "AmaruReticleViewModel",
+	0xF63E74A4: "HibanaReticleViewModel",
+	0xF68158C4: "WeaponReticleViewModel",
+	0xFAF85FEC: "WeaponDetailViewModel",
+	0xFFEE7620: "OperatorInfoViewModel",
+	0x55261262: "DroneInventoryItemViewModel",
+	0x597A6B9F: "GrenadeIndicatorItemViewModel",
+	0x82A1EE22: "DangerIndicatorItemViewModel",
+	0xC9797E72: "EffectIndicatorItemViewModel",
+	0xF959C6CD: "HackingDroneInfoViewModel",
+	0x68C0F2D3: "RoundsHistoryItemViewModel",
+	0x47699D2B: "HudTickerItemViewModel",
+	0x02C6BEEB: "HackingDroneDetailViewModel",
+	0x23C1CD9D: "OperatorCardPortraitElementViewModel",
+	0x426A31A4: "TeamSpawnLocationVoteViewModel",
+	0x133A205E: "ControllableCameraViewModel",
+	0x69642CED: "SpawnLocationVoteViewModel",
+	0x6BE4022B: "OperatorBanningViewModel",
+	0x79366538: "HudTickerViewModel",
+	0x8BB448C3: "StaticReticleViewModel",
+	0xA88D01F6: "RoundsHistoryViewModel",
+	0xE639483B: "HackingDroneViewModel",
+	0xA9A2B4C9: "FragGrenadeReticleViewModel",
+	0x85CC855F: "InventoryItemDetailViewModel",
+	0x92E76521: "GadgetLoadoutStateViewModel",
+	0x3156A3FF: "GrimKawanWeaponViewModel",
+	0x685A7998: "OperatorCardDetailViewModel",
+	0x88EEDF38: "OperatorCardElementViewModel",
+	0x4F3DD833: "FriendlyFireFeedbackViewModel",
 }
 
 // slotHashes are the equipment slot keys of the player SPAWN pairs
@@ -250,37 +396,53 @@ var slotHashes = map[uint32]knownHash{
 	0xBAAD6C77: {"OperatorCardPortrait", Probable},
 	0xC3CEE486: {"Headgear", Probable},
 	0xE8097618: {"RappelGadget", Probable},
+	// Pass 2 (H-114, probable): attachment / cosmetic keys of SPAWN pairs.
+	0x486B73A0: {"Sight", Probable},
+	0x94C8A274: {"Grip", Probable},
+	0x9DCD3281: {"Barrel", Probable},
+	0xCEFA4DB2: {"Magazine", Probable},
+	0x6490DD28: {"Underbarrel", Probable},
+	0xAF5106DC: {"WeaponSet", Probable},
+	0x02302D3D: {"WeaponSkin", Probable},
+	0x40FCADEE: {"Charm", Probable},
+	0xA24BC720: {"Skin", Probable},
+	0x49CE4B2E: {"Parameters", Probable},
+	0xEF1C7C37: {"AnimationParameters", Probable},
+	0x0D5A8D79: {"ProjectileSkin", Probable},
+	0x433ED9B4: {"GadgetPropSkin", Probable},
+	0x76F16CA7: {"MVPData", Probable},
 }
 
-// Section hashes (pass 1 file model, H-300a). The file is a prelude (one block
-// per section) followed by sections [hash][a][b][u8 0][cnt][u32 0] + entries.
+// Section hashes (pass 1 file model, H-300a) = crc32("<Name>Channel") (H-110,
+// validated pass 2). The file is a prelude (one block per section) followed by
+// sections [hash][a][b][u8 0][cnt][u32 0] + entries.
 const (
-	secRecords = 0xE3C4A520 // entity records (ex "records" region)
-	secProps   = 0x0BDD8FA9 // property operation stream (H-301..H-306)
-	secD354    = 0xD354FE63 // per-entity state lists (H-307..H-309)
-	sec3D6A    = 0x3D6AEEF5 // id-keyed event lists (H-311, H-312)
-	sec35C4    = 0x35C4A4AC // per-account observation list (H-313)
-	sec6F97    = 0x6F97875F // [u32 n][n x 82][u32] (H-314)
-	sec832D    = 0x832DE4EE // [u32 n][n x 57] (H-314)
-	secF43A    = 0xF43A4E01 // [u32 n][n x 16][u32 0] (H-314)
-	secC1C2    = 0xC1C2B926 // 59-byte located events (H-314)
-	sec6742    = 0x67425EBE // always empty
-	sec1C78    = 0x1C78F6E3 // 3..7 bytes of state
+	secRecords = 0xE3C4A520 // EntityChannel: entity records
+	secProps   = 0x0BDD8FA9 // HUDChannel: property operation stream (H-301..H-306)
+	secD354    = 0xD354FE63 // SoundChannel: per-entity state lists (H-307..H-309, H-330, H-331)
+	sec3D6A    = 0x3D6AEEF5 // FXChannel: effect instances (H-311, H-327..H-329)
+	sec35C4    = 0x35C4A4AC // ControllerChannel: one element per account (H-326)
+	sec6F97    = 0x6F97875F // DecalChannel: [u32 n][n x 82][u32] (H-314)
+	sec832D    = 0x832DE4EE // TimelineChannel: [u32 n][n x 57] (H-314)
+	secF43A    = 0xF43A4E01 // CameraEffectChannel: [u32 n][n x 16][u32 0] (H-314)
+	secC1C2    = 0xC1C2B926 // MarkerChannel: 59-byte located events (H-314)
+	sec6742    = 0x67425EBE // DeferredChannel: always empty
+	sec1C78    = 0x1C78F6E3 // WorldChannel: 3..7 bytes of state
 )
 
-// sectionAlias gives a short human label to each known section hash.
+// sectionAlias gives the channel name of each section hash (H-110).
 var sectionAlias = map[uint32]string{
-	secRecords: "entity records",
-	secProps:   "property ops",
-	secD354:    "entity state lists",
-	sec3D6A:    "event lists",
-	sec35C4:    "account list",
-	sec6F97:    "82-byte list",
-	sec832D:    "57-byte list",
-	secF43A:    "id list",
-	secC1C2:    "located events",
-	sec6742:    "empty",
-	sec1C78:    "small state",
+	secRecords: "EntityChannel",
+	secProps:   "HUDChannel",
+	secD354:    "SoundChannel",
+	sec3D6A:    "FXChannel",
+	sec35C4:    "ControllerChannel",
+	sec6F97:    "DecalChannel",
+	sec832D:    "TimelineChannel",
+	secF43A:    "CameraEffectChannel",
+	secC1C2:    "MarkerChannel",
+	sec6742:    "DeferredChannel",
+	sec1C78:    "WorldChannel",
 }
 
 // ---- Entity records (section 0xE3C4A520) --------------------------------
@@ -308,6 +470,8 @@ var listItemSize = map[byte]int{0x00: 36, 0x04: 36, 0x03: 18, 0x07: 18, 0x0B: 22
 var boneHashes = map[uint32]string{
 	0x58988870: "LeftFoot",
 	0x9B14362C: "RightFoot",
+	0xB95094E1: "LeftToeBase",  // H-115, validated: 0.148 m from LeftFoot
+	0x42BE0FCB: "RightToeBase", // H-115
 	0xB675F36C: "LeftHand",
 	0x75F94D30: "RightHand",
 }
@@ -316,8 +480,9 @@ var boneHashes = map[uint32]string{
 // Bit 19 is [u32 n] n x (hash, f32). Bit 1 = aim quaternion (validated).
 var playerDBitSize = map[int]int{1: 16, 3: 4, 4: 4, 5: 8, 6: 19, 7: 4, 8: 4, 10: 24, 15: 1, 16: 1, 20: 8}
 
-// class266DTag: value size per tag of the class-266 D group (H-212).
-var class266DTag = map[byte]int{0x02: 2, 0x03: 2, 0x04: 6}
+// class266DTag: value size per tag of the weapon D group (H-212; tags 0x06,
+// 0x09, 0x0A added in pass 2, H-229 probable).
+var class266DTag = map[byte]int{0x02: 2, 0x03: 2, 0x04: 6, 0x06: 46, 0x09: 10, 0x0A: 14}
 
 // cameraItemHash is the only hash seen in the P-packet S&8 item list
 // [n u8] n x [hash u32][u32 1][f32] (H-206). Pass 0 read "A5B2F3A5 01 .. 02
@@ -329,17 +494,60 @@ const cameraItemHash = 0xA5B2F3A5
 // playerBlockHash is the 717-byte player block of P packets (H-206, H-207).
 const playerBlockHash = 0x42D554AB
 
-// playerBlockFields: probable f32 fields of the player block (offsets after the
-// block hash, H-207).
+// playerBlockFields: words of the player block (offsets after the block hash).
+// +0x004 goes 0 -> 1 at the death (PlayerLifeState -> 4, 172/172, pass 2);
+// the other meanings are probable (H-207, H-221 words, H-223..H-226; H-116
+// state-name hashes whose "round state" meaning is wrong).
 var playerBlockFields = []struct {
-	Off  int
-	Name string
+	Off   int
+	Name  string
+	Level level
 }{
-	{0x030, "target speed"},
-	{0x034, "movement direction (deg)"},
-	{0x140, "horizontal speed (m/s)"},
-	{0x144, "movement direction copy"},
+	{0x004, "death marker (0 -> 1 at PlayerLifeState -> 4)", levelDecoded},
+	{0x030, "target speed", levelProbable},
+	{0x034, "movement direction (deg)", levelProbable},
+	{0x140, "horizontal speed (m/s)", levelProbable},
+	{0x144, "movement direction copy", levelProbable},
+	{0x064, "-> 6 at the death", levelProbable},
+	{0x0AC, "0 -> 2 at the death", levelProbable},
+	{0x0B4, "-> 5 at the death", levelProbable},
+	{0x254, "f32 1.0 -> 0.0 at the death", levelProbable},
+	{0x03C, "last hit zone ({1, 17} = head)", levelProbable},
+	{0x128, "5 = headshot", levelProbable},
+	{0x02C, "last hit (damage type?)", levelProbable},
+	{0x038, "last hit (damage type?)", levelProbable},
+	{0x1F8, "last hit (damage type?)", levelProbable},
+	{0x150, "ADS state {1, 2}", levelProbable},
+	{0x10C, "ADS (f32 1.0)", levelProbable},
+	{0x154, "ADS flag", levelProbable},
+	{0x0B0, "lean angle {-90, 0, 90}", levelProbable},
+	{0x0FC, "leaning flag", levelProbable},
+	{0x198, "yaw angular speed (opposite sign)", levelProbable},
+	{0x0BC, "shield bearer flag", levelProbable},
+	{0x050, "operator ability word", levelProbable},
+	{0x088, "operator ability word", levelProbable},
+	{0x298, "operator ability word", levelProbable},
+	{0x29C, "operator ability word", levelProbable},
+	{0x0A4, "attacker-only word", levelProbable},
+	{0x0A8, "attacker-only word", levelProbable},
+	{0x220, "attacker-only word", levelProbable},
+	{0x230, "attacker-only word", levelProbable},
+	{0x078, "object in hand", levelProbable},
+	{0x08C, "state-name hash (Undefined)", levelProbable},
+	{0x098, "state-name hash (Undefined/Started/Finished cycle)", levelProbable},
+	{0x0CC, "state-name hash (Intro/Outro)", levelProbable},
 }
+
+// weaponBlockHash is the weapon block of P packets (H-228, probable):
+// +0x04 weapon state (0 idle, 4 <-> 5 per shot, 3 after a burst, 0x23 -> 1 -> 2
+// reload?), +0x08 f32 duration of the state (interval between shots).
+const weaponBlockHash = 0xAA075363
+
+// Entity class hashes (last hash of the SPAWN class chain).
+const (
+	classWeaponHash = 0xF8017953 // weapons (SPAWN 266 / 262): D group read by gD266 (H-229)
+	classDroneHash  = 0x16F69084 // drones (SPAWN 154): long 0x40 group (H-230)
+)
 
 // ---- Other sections -------------------------------------------------------
 
