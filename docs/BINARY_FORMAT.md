@@ -13,6 +13,49 @@ After decompression, the binary contains:
 4. **Spawn points** — pattern `AF 98 99 CA`
 5. **Game state replication stream** — the bulk of the file
 
+### Region Map (Y11S1, measured with `cmd/coverage` on 79 rounds)
+
+The decompressed stream splits into three regions:
+
+| Region | Share | Content |
+|--------|------:|---------|
+| prelude | ~45 KB | TLV property stream (`0x22` / `0x23` records, other opcodes `0x1A`, `0x1B`, `0x1E`, `0x21`, `0x26`, `0x27` undecoded) |
+| records | ~84 % | Entity-replication records, chained back to back (see below) |
+| tail | ~16 % | Other streams: kill feed, health, ammo, scoreboard, and large undecoded blocks starting with `xx xx 00 00 … F5 EE 6A 3D` or `… BE 5E 42 67` |
+
+**Record framing** (every record in the records region):
+
+```
+[entity ref u64 LE][size u32 LE][archetype u32 LE][body: size-4 bytes]
+```
+
+- `size` counts from the archetype to the end of the record, so the next record
+  starts at `archetype + size`. Walking the stream with this rule leaves only
+  ~0.3 % desync on 79 rounds.
+- Archetypes: `0xFE857360` (FC-UPDATE), `0xFE857361` (SPAWN), `0xFE857362`,
+  `0xFE857363` (both undecoded).
+- A **14-byte frame marker** sits between some records (first u32 increments,
+  e.g. `0F 00 00 00 …`, `18 00 00 00 …`): probably a network frame / tick boundary.
+- The SPAWN "counter" (494, 154, 146…) is this `size` field: entity classes are
+  told apart by record length.
+
+### Property Hash Naming
+
+Property and slot hashes are **CRC-32 (IEEE, `zlib.crc32`) of the PascalCase field
+name**. Verified matches:
+
+| Hash | Name |
+|------|------|
+| `0x4EA45BC3` | `IsHeadshot` |
+| `0xBA3C13D9` | `KillerName` |
+| `0x700F19AC` | `VictimName` |
+| `0x9B559835` | `Reinforcement` |
+| `0xAFB455D8` | `SecondaryGadget` |
+
+Unknown hashes can therefore be named by dictionary attack. Note:
+`crc32("PrimaryWeapon")` = `0xC2CFDC64`, not the `0xC2C7C124` listed in the
+slot table below; one of the two needs re-checking.
+
 ## Movement Packets
 
 ### FC-UPDATE (Position/Rotation)
